@@ -109,9 +109,10 @@ const element = Native.defineView(
   {
     viewName: (_, host) =>
       host.os === "android" ? "AndroidSwipeRefreshLayout" : "PullToRefreshView",
-    // On iOS the hidden view stays out of the content's layout.
+    // On iOS the hidden view sits before the content view, out of its layout,
+    // so native finds the scroll view when it's mounted.
     defaults: { position: "absolute" },
-    wrap: (host) =>
+    attach: (host) =>
       host.os === "android"
         // As React Native: the scroll view fills the control, and scrolls
         // before the control takes the pull.

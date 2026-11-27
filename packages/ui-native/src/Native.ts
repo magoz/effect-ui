@@ -437,13 +437,16 @@ export interface ViewKind {
     | Pick<ViewKind, "viewName" | "defaults" | "events">
     | undefined
   /**
-   * Renders the node around its parent element instead of inside it, as
-   * Android's pull to refresh layout wraps its scroll view, when this returns
-   * props for the parent. While it wraps, the parent takes those props, and
-   * the parent's outer layout (margins, flex, size and position) moves to the
-   * node in place of the node's own.
+   * Attaches the node to its parent element instead of rendering it among the
+   * parent's children, as a refresh control attaches to its scroll view. A
+   * parent holds one attached node: a new one replaces the last.
+   *
+   * When this returns props, the node renders around the parent: the parent's
+   * outer layout (margins, flex, size and position) moves to the node, and
+   * the props are the parent's defaults while wrapped. Otherwise the node
+   * renders as the parent's first native child, ahead of its content view.
    */
-  readonly wrap?:
+  readonly attach?:
     | ((host: ViewHost) => Readonly<Record<string, unknown>> | undefined)
     | undefined
   /** Custom prop setters by prop name. */

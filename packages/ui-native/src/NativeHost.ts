@@ -109,10 +109,15 @@ export class NativeNode {
   kidsChanged = false
   /** A scroll view's content container: its only child, holding its children. */
   inner: NativeNode | undefined = undefined
-  /** The child rendered around this node, as its `ViewKind`'s `wrap` asks. */
-  wrapper: NativeNode | undefined = undefined
-  /** The parent this node renders around. */
-  wraps: NativeNode | undefined = undefined
+  /** The child attached to this node by its `ViewKind`'s `attach`. */
+  attached: NativeNode | undefined = undefined
+  /** The parent this node is attached to. */
+  attachedTo: NativeNode | undefined = undefined
+  /**
+   * While this node wraps `attachedTo`, that node's own values of the props
+   * `attach` sets on it.
+   */
+  saved: Record<string, unknown> | undefined = undefined
   events: EventEntry | undefined = undefined
   /** A text input's count of edits, which native needs back with its text. */
   eventCount = 0
@@ -182,11 +187,16 @@ export const make = (options: Options): {
   }
   const setNative = (n: NativeNode, name: string, value: unknown) => {
     if (value !== undefined && isColor.test(name)) value = color(value)
-    put(
-      n.wrapper !== undefined && isOuter.test(name) ? n.wrapper : n,
-      name,
-      value
-    )
+    const wrapper = n.attached
+    const saved = wrapper?.saved
+    if (saved !== undefined) {
+      if (isOuter.test(name)) return put(wrapper!, name, value)
+      // The wrapper's props are defaults: the node's own values win.
+      if (name in saved) {
+        value = (saved[name] = value) ?? wrapper!.kind.attach!(view)![name]
+      }
+    }
+    put(n, name, value)
   }
   const put = (n: NativeNode, name: string, value: unknown) => {
     if (n.props[name] === value) return
@@ -219,24 +229,32 @@ export const make = (options: Options): {
       put(n, name, undefined)
     }
   }
-  const wrap = (n: NativeNode, wrapper: NativeNode) => {
-    const props = wrapper.kind.wrap!(view)
+  const attach = (n: NativeNode, child: NativeNode) => {
+    // A keyed replacement is inserted before the old node is removed.
+    if (n.attached !== undefined) detach(n.attached)
+    n.attached = child
+    child.attachedTo = n
+    const props = child.kind.attach!(view)
     if (props === undefined) return
-    n.wrapper = wrapper
-    wrapper.wraps = n
-    moveOuter(n, wrapper)
-    for (const name in props) put(n, name, props[name])
+    moveOuter(n, child)
+    const saved: Record<string, unknown> = child.saved = {}
+    for (const name in props) {
+      saved[name] = n.props[name]
+      put(n, name, n.props[name] ?? props[name])
+    }
   }
-  const unwrap = (wrapper: NativeNode) => {
-    const n = wrapper.wraps!
-    n.wrapper = wrapper.wraps = undefined
-    for (const name in wrapper.kind.wrap!(view)) put(n, name, undefined)
-    moveOuter(wrapper, n)
+  const detach = (child: NativeNode) => {
+    const n = child.attachedTo!
+    const saved = child.saved
+    n.attached = child.attachedTo = child.saved = undefined
+    if (saved === undefined) return
+    for (const name in saved) put(n, name, saved[name])
+    moveOuter(child, n)
   }
   // A node with a wrapper renders inside it, so the wrapper changes with it.
   const place = (n: NativeNode): NativeNode => {
-    const wrapper = n.wrapper
-    if (wrapper === undefined) return n
+    const wrapper = n.attached
+    if (wrapper?.saved === undefined) return n
     if (n.dirty) wrapper.dirty = wrapper.kidsChanged = true
     return wrapper
   }
@@ -277,13 +295,19 @@ export const make = (options: Options): {
     pending = undefined
     n.kidsChanged = false
     const textual = n.kind.text === true
+    const attached = n.attached
+    if (attached !== undefined && attached.saved === undefined) {
+      appendChild(shadow, build(attached, n.tag))
+    }
     for (let k = n.first; k !== undefined; k = k.next) {
       // Outside text, the renderer's only text is the empty node a blank
       // view leaves, which native can't lay out.
-      if ((k.kind === rawText && !textual) || k.wraps !== undefined) continue
+      if ((k.kind === rawText && !textual) || k.attachedTo !== undefined) {
+        continue
+      }
       appendChild(shadow, build(place(k), n.tag))
     }
-    if (n.wraps !== undefined) appendChild(shadow, build(n.wraps, n.tag))
+    if (n.saved !== undefined) appendChild(shadow, build(n.attachedTo!, n.tag))
     return n.shadow = shadow
   }
 
@@ -323,7 +347,7 @@ export const make = (options: Options): {
     },
     insertBefore(parent, n, ref) {
       if (n.parent !== undefined) host.remove(n)
-      if (n.kind.wrap !== undefined) wrap(parent, n)
+      if (n.kind.attach !== undefined) attach(parent, n)
       parent = contentOf(parent)
       const prev = ref === undefined ? parent.last : ref.prev
       n.parent = parent
@@ -339,7 +363,7 @@ export const make = (options: Options): {
     remove(n) {
       const parent = n.parent
       if (parent === undefined) return
-      if (n.wraps !== undefined) unwrap(n)
+      if (n.attachedTo !== undefined) detach(n)
       if (n.prev === undefined) parent.first = n.next
       else n.prev.next = n.next
       if (n.next === undefined) parent.last = n.prev
@@ -359,7 +383,9 @@ export const make = (options: Options): {
       const was: object = n.events?.handlers ?? none
       n.events = { handlers, dispatch }
       for (const name in was) {
-        if (!(name in handlers)) setProp(n, propOf(name), undefined)
+        if (!(name in handlers) && name !== "press") {
+          setProp(n, propOf(name), undefined)
+        }
       }
       for (const name in handlers) {
         if (name in was) continue
@@ -375,7 +401,7 @@ export const make = (options: Options): {
         root.kidsChanged = false
         const set = ui.createChildSet(rootTag)
         for (let k = root.first; k !== undefined; k = k.next) {
-          if (k.kind !== rawText && k.wraps === undefined) {
+          if (k.kind !== rawText && k.attachedTo === undefined) {
             ui.appendChildToSet(set, build(place(k), rootTag))
           }
         }

@@ -9,6 +9,7 @@ import * as FakeFabric from "./utils/FakeFabric.ts"
 const Message = UiSchema.TaggedEnum({
   Pulled: {},
   Loaded: {},
+  Rekeyed: {},
   Toggled: {}
 })
 
@@ -17,28 +18,31 @@ const Feed = Native.component({
   model: Schema.Struct({
     pulls: Schema.Number,
     loading: Schema.Boolean,
+    key: Schema.String,
     refreshable: Schema.Boolean
   }),
   message: Message
 }).make({
-  init: () => ({ pulls: 0, loading: false, refreshable: true }),
+  init: () => ({ pulls: 0, loading: false, key: "a", refreshable: true }),
   update: {
     // Only the first pull starts loading.
     Pulled: ($) =>
       $.evolve({ pulls: (pulls) => pulls + 1, loading: $.model.pulls === 0 }),
     Loaded: ($) => $.evolve({ loading: false }),
+    Rekeyed: ($) => $.evolve({ key: () => "b" }),
     Toggled: ($) => $.evolve({ refreshable: (on) => !on })
   },
   view: (h, model) =>
     h.view.children(
-      h.scroll.style({ flex: 1, margin: 4, backgroundColor: "white" }).children(
-        model.refreshable &&
-          RefreshControl(h)
-            .refreshing(model.loading)
-            .style({ colors: ["red"] })
-            .on("refresh", Message.Pulled()),
-        h.text.children("Row")
-      )
+      h.scroll.style({ flex: 1, margin: 4, backgroundColor: "white" })
+        .prop("nestedScrollEnabled", false).children(
+          model.refreshable &&
+            RefreshControl(h)
+              .key(model.key)
+              .refreshing(model.loading)
+              .style({ colors: ["red"] })
+              .on("refresh", Message.Pulled())
+        )
     )
 })
 
@@ -54,7 +58,7 @@ describe("RefreshControl", () => {
     const { fabric, find, printed, root, settle } = await setup("android")
     assert.strictEqual(
       printed(),
-      "<RCTView><AndroidSwipeRefreshLayout><RCTScrollView><RCTScrollContentView><RCTText>Row</></></></></>"
+      "<RCTView><AndroidSwipeRefreshLayout><RCTScrollView><RCTScrollContentView></></></></>"
     )
     const control = () => find(FakeFabric.byName("AndroidSwipeRefreshLayout"))
     const scroll = find(FakeFabric.byName("RCTScrollView"))
@@ -68,9 +72,9 @@ describe("RefreshControl", () => {
     assert.deepStrictEqual(scroll.props, {
       overflow: "scroll",
       backgroundColor: "processed white",
+      nestedScrollEnabled: false,
       flexGrow: 1,
-      flexShrink: 1,
-      nestedScrollEnabled: true
+      flexShrink: 1
     })
 
     // Native shows the indicator when the pull starts, so taking it sends
@@ -87,27 +91,44 @@ describe("RefreshControl", () => {
       [tag, "setNativeRefreshing", [false]]
     ])
 
+    // A sole child with a new key is inserted before the old one is removed.
+    root.send(Message.Rekeyed())
+    await settle()
+    assert.strictEqual(
+      printed(),
+      "<RCTView><AndroidSwipeRefreshLayout><RCTScrollView><RCTScrollContentView></></></></>"
+    )
+    assert.notStrictEqual(control().tag, tag)
+    assert.deepStrictEqual(control().props, {
+      flex: 1,
+      margin: 4,
+      refreshing: false,
+      colors: ["processed red"],
+      onRefresh: true
+    })
+
     root.send(Message.Toggled())
     await settle()
     assert.strictEqual(
       printed(),
-      "<RCTView><RCTScrollView><RCTScrollContentView><RCTText>Row</></></></>"
+      "<RCTView><RCTScrollView><RCTScrollContentView></></></>"
     )
     const unwrapped = find(FakeFabric.byName("RCTScrollView"))
     assert.notStrictEqual(unwrapped.tag, scroll.tag)
     assert.deepStrictEqual(unwrapped.props, {
       overflow: "scroll",
       backgroundColor: "processed white",
+      nestedScrollEnabled: false,
       flex: 1,
       margin: 4
     })
   })
 
-  it("attaches a hidden view inside the scroll view on iOS", async () => {
+  it("puts a hidden view in the scroll view, before its content, on iOS", async () => {
     const { find, printed } = await setup("ios")
     assert.strictEqual(
       printed(),
-      "<RCTView><RCTScrollView><RCTScrollContentView><PullToRefreshView></><RCTText>Row</></></></>"
+      "<RCTView><RCTScrollView><PullToRefreshView></><RCTScrollContentView></></></>"
     )
     assert.strictEqual(
       find(FakeFabric.byName("PullToRefreshView")).props.position,
