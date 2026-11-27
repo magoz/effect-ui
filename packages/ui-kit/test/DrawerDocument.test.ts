@@ -112,6 +112,10 @@ const Page = Html.component({
                 h.p.attr("id", "handle").children("Handle"),
                 drawer.content(h.div.attr("id", "content")).children("Text"),
                 h.button.attr("id", "button").children("Go"),
+                h.div.attrs({ id: "menuitem", role: "menuitem" }).children(
+                  "Edit"
+                ),
+                h.div.attrs({ id: "option", role: "option" }).children("Dark"),
                 h.input.attr("id", "field"),
                 props.scroll
                   ? h.div.attrs({ id: "scroller", style: "overflow-y:auto" })
@@ -307,14 +311,15 @@ describe("Drawer in a document", { concurrent: false }, () => {
   const places = { "": container, ", in an iframe": inIframe }
   for (const [where, into] of Object.entries(places)) {
     it.effect(
-      "starts nothing from the content, a button or an ignored element" + where,
+      "starts nothing from the content, a button, a menu item, an option or an ignored element" +
+        where,
       () =>
         Effect.gen(function*() {
           const app = yield* into
           const root = yield* mount({}, app)
           const doc = app.ownerDocument
           sized(popup(doc), 300, 200)
-          for (const id of ["content", "button"]) {
+          for (const id of ["content", "button", "menuitem", "option"]) {
             drag(doc.getElementById(id)!, [10, 10], [10, 150])
             pointer(doc, "pointerup", 10, 150, 0)
           }
