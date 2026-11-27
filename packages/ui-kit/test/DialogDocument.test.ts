@@ -825,6 +825,30 @@ describe("Dialog in a document", { concurrent: false }, () => {
       ])
     }))
 
+  it.effect("focus moved inside after the dialog shows, before its opening frame, stays where it went", () =>
+    Effect.gen(function*() {
+      yield* popovers
+      const app = yield* container
+      // Frames wait, as on a busy page, until the test lets them run.
+      const held: Array<FrameRequestCallback> = []
+      const requestFrame = window.requestAnimationFrame
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          window.requestAnimationFrame = (callback) => held.push(callback)
+        }),
+        () => Effect.sync(() => (window.requestAnimationFrame = requestFrame))
+      )
+      yield* BrowserHost.mountEffect(Page, config({}), app)
+      yield* tick
+      assert.isAbove(held.length, 0)
+      // A quick user (or a test) focuses a later field before that frame.
+      byId("second").focus()
+      window.requestAnimationFrame = requestFrame
+      for (const callback of held.splice(0)) callback(performance.now())
+      yield* tick
+      assert.strictEqual(document.activeElement?.id, "second")
+    }))
+
   it.effect("focus skips what Tab doesn't reach, and a focused element removed gives focus to the popup", () =>
     Effect.gen(function*() {
       const { app } = yield* mountPage({ skips: true })
