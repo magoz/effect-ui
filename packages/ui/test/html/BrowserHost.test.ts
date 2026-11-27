@@ -2321,6 +2321,56 @@ describe("BrowserHost", { concurrent: false }, () => {
           ])
         }).pipe(Effect.scoped))
 
+      it.effect("keydown and keyup report the physical key's code on elements and the document", () =>
+        Effect.gen(function*() {
+          const app = yield* container
+          const Codes = Html.component({
+            name: "Codes",
+            model: Schema.Array(Schema.String),
+            message: Schema.String
+          }).make({
+            init: (): ReadonlyArray<string> => [],
+            update: ($, entry) => [...$.model, entry],
+            view: (h) =>
+              h.input
+                .on("keydown", ({ code, key }) => `el:down:${key}:${code}`)
+                .on("keyup", ({ code, key }) => `el:up:${key}:${code}`),
+            subscriptions: () => [
+              HtmlSubscription.onDocument(
+                "keydown",
+                ({ code, key }) => `doc:down:${key}:${code}`
+              )
+            ]
+          })
+          const root = yield* BrowserHost.mountEffect(Codes, {}, app)
+          yield* tick
+          const input = app.querySelector("input")!
+          // Option+W on a US Mac layout: the key is the character, the code the key's place.
+          for (const type of ["keydown", "keyup"]) {
+            input.dispatchEvent(
+              new KeyboardEvent(type, {
+                key: "∑",
+                code: "KeyW",
+                altKey: true,
+                bubbles: true,
+                composed: true
+              })
+            )
+          }
+          // A synthetic event with no code.
+          input.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "a", bubbles: true })
+          )
+          yield* tick
+          expect(root.model()).toEqual([
+            "el:down:∑:KeyW",
+            "doc:down:∑:KeyW",
+            "el:up:∑:KeyW",
+            "el:down:a:",
+            "doc:down:a:"
+          ])
+        }).pipe(Effect.scoped))
+
       it.effect("document listeners receive the DOM event timeStamp", () =>
         Effect.gen(function*() {
           const app = yield* container
