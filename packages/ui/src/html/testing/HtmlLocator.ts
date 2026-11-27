@@ -572,6 +572,11 @@ const isChecked = <N>(reader: Reader<N>, node: N): boolean | undefined => {
   return reader.attr(node, "checked") !== undefined
 }
 
+const isExpanded = <N>(reader: Reader<N>, node: N): boolean | undefined => {
+  const aria = reader.attr(node, "aria-expanded")
+  return aria === "true" ? true : aria === "false" ? false : undefined
+}
+
 const levelOf = <N>(reader: Reader<N>, node: N): number | undefined => {
   const aria = reader.attr(node, "aria-level")
   if (aria !== undefined) return Number(aria)
@@ -590,9 +595,10 @@ const levelOf = <N>(reader: Reader<N>, node: N): number | undefined => {
  *
  * `name` matches the accessible name exactly (after collapsing whitespace),
  * or tests it with a RegExp. `checked` matches a checkbox or radio button's
- * live state, and `level` a heading's. `hidden: true` includes hidden and
- * inert elements for inspection; simulated user actions still refuse inert
- * targets.
+ * live state, `expanded` an element's `aria-expanded` (an element without it
+ * matches neither `true` nor `false`), and `level` a heading's.
+ * `hidden: true` includes hidden and inert elements for inspection;
+ * simulated user actions still refuse inert targets.
  *
  * @stability experimental
  * @category models
@@ -601,6 +607,7 @@ const levelOf = <N>(reader: Reader<N>, node: N): number | undefined => {
 export interface RoleOptions {
   readonly name?: string | RegExp | undefined
   readonly checked?: boolean | undefined
+  readonly expanded?: boolean | undefined
   readonly level?: number | undefined
   readonly hidden?: boolean | undefined
 }
@@ -620,6 +627,9 @@ const describeOptions = (
     )
   }
   if (options?.checked !== undefined) parts.push(`checked ${options.checked}`)
+  if (options?.expanded !== undefined) {
+    parts.push(`expanded ${options.expanded}`)
+  }
   if (options?.level !== undefined) parts.push(`level ${options.level}`)
   return parts.join(", ")
 }
@@ -636,6 +646,10 @@ const select = <N>(
     if (
       options?.checked !== undefined &&
       isChecked(index.reader, entry.node) !== options.checked
+    ) continue
+    if (
+      options?.expanded !== undefined &&
+      isExpanded(index.reader, entry.node) !== options.expanded
     ) continue
     if (
       options?.level !== undefined &&
