@@ -319,6 +319,25 @@ describe("HtmlLocator", () => {
         .toBeDefined()
     })
 
+    it("expanded matches aria-expanded, and an element without it matches neither", () => {
+      const tree = el(
+        "div",
+        {},
+        el("button", { "aria-expanded": "true" }, text("Details")),
+        el("button", { "aria-expanded": "false" }, text("History")),
+        el("button", {}, text("Save"))
+      )
+      const names = (expanded: boolean) =>
+        HtmlLocator.queryAllByRole(tree, "button", { expanded }).map((node) =>
+          HtmlLocator.nameOf(tree, node)
+        )
+      expect(names(true)).toEqual(["Details"])
+      expect(names(false)).toEqual(["History"])
+      expect(() =>
+        HtmlLocator.getByRole(tree, "button", { name: "Save", expanded: false })
+      ).toThrow("nothing has role \"button\", name \"Save\", expanded false")
+    })
+
     it("getByRole lists what's there when nothing matches", () => {
       const tree = el(
         "div",
