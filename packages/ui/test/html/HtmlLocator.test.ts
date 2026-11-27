@@ -319,6 +319,19 @@ describe("HtmlLocator", () => {
         .toBeDefined()
     })
 
+    it("a label names a button it wraps or points at, before the button's content", () => {
+      const container = document.createElement("div")
+      container.innerHTML =
+        `<label>Notifications <button role="switch" aria-checked="false"></button></label>` +
+        `<label for="theme">Theme</label><button id="theme">Dark</button>`
+      expect(
+        HtmlLocator.getByRole(container, "switch", { name: "Notifications" })
+      )
+        .toBeDefined()
+      expect(HtmlLocator.getByRole(container, "button", { name: "Theme" }))
+        .toBeDefined()
+    })
+
     it("getByRole lists what's there when nothing matches", () => {
       const tree = el(
         "div",
