@@ -441,13 +441,18 @@ export interface ViewKind {
    * parent's children, as a refresh control attaches to its scroll view. A
    * parent holds one attached node: a new one replaces the last.
    *
-   * When this returns props, the node renders around the parent: the parent's
-   * outer layout (margins, flex, size and position) moves to the node, and
-   * the props are the parent's defaults while wrapped. Otherwise the node
-   * renders as the parent's first native child, ahead of its content view.
+   * Without a result, the node renders as the parent's first native child,
+   * ahead of its content view. With one, the node renders around the parent
+   * and takes the parent's props whose names match `outer`, such as its
+   * margins. `props` are the parent's defaults while wrapped.
    */
   readonly attach?:
-    | ((host: ViewHost) => Readonly<Record<string, unknown>> | undefined)
+    | ((host: ViewHost) =>
+      | {
+        readonly outer: RegExp
+        readonly props: Readonly<Record<string, unknown>>
+      }
+      | undefined)
     | undefined
   /** Custom prop setters by prop name. */
   readonly props?:
@@ -546,23 +551,15 @@ export class Element<
    * @since 0.1.0
    */
   style(style: Style): this {
-    const props = merge(this.props, style)
+    let props: Record<string, unknown> | undefined
+    for (const key in style) {
+      const value = (style as Record<string, unknown>)[key]
+      props ??= { ...this.props }
+      if (value === undefined) delete props[key]
+      else props[key] = value
+    }
     return props === undefined ? this : View.withFields(this, { props })
   }
-}
-
-const merge = (
-  base: object | undefined,
-  style: object
-): Record<string, unknown> | undefined => {
-  let out: Record<string, unknown> | undefined
-  for (const key in style) {
-    const value = (style as Record<string, unknown>)[key]
-    out ??= { ...base }
-    if (value === undefined) delete out[key]
-    else out[key] = value
-  }
-  return out
 }
 
 /**
@@ -638,8 +635,10 @@ export class ScrollElement<
    * @since 0.1.0
    */
   contentContainerStyle(style: ViewStyle): this {
-    const next = merge(this.props.contentContainerStyle as object, style)
-    return next === undefined ? this : this.prop("contentContainerStyle", next)
+    return this.prop("contentContainerStyle", {
+      ...(this.props.contentContainerStyle as object),
+      ...style
+    })
   }
 
   /**

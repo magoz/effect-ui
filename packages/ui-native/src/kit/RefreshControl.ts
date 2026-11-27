@@ -104,6 +104,15 @@ export class RefreshControlElement<
   }
 }
 
+// As React Native on Android: the control takes the scroll view's outer
+// layout (`splitLayoutProps`), and the scroll view fills the control and
+// scrolls before the control takes the pull.
+const wrap = {
+  outer:
+    /^(margin.*|flex(Grow|Shrink|Basis)?|alignSelf|(min|max)(Width|Height)|width|height|position|top|right|bottom|left|transform(Origin)?|gap|rowGap|columnGap)$/,
+  props: { flexGrow: 1, flexShrink: 1, nestedScrollEnabled: true }
+}
+
 const element = Native.defineView(
   () => new RefreshControlElement("refreshControl").refreshing(false),
   {
@@ -112,12 +121,7 @@ const element = Native.defineView(
     // On iOS the hidden view sits before the content view, out of its layout,
     // so native finds the scroll view when it's mounted.
     defaults: { position: "absolute" },
-    attach: (host) =>
-      host.os === "android"
-        // As React Native: the scroll view fills the control, and scrolls
-        // before the control takes the pull.
-        ? { flexGrow: 1, flexShrink: 1, nestedScrollEnabled: true }
-        : undefined,
+    attach: (host) => host.os === "android" ? wrap : undefined,
     props: {
       value(n, value, host) {
         if (n.props.refreshing === value) return

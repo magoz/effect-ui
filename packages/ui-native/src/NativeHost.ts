@@ -109,15 +109,10 @@ export class NativeNode {
   kidsChanged = false
   /** A scroll view's content container: its only child, holding its children. */
   inner: NativeNode | undefined = undefined
-  /** The child attached to this node by its `ViewKind`'s `attach`. */
-  attached: NativeNode | undefined = undefined
-  /** The parent this node is attached to. */
-  attachedTo: NativeNode | undefined = undefined
-  /**
-   * While this node wraps `attachedTo`, that node's own values of the props
-   * `attach` sets on it.
-   */
-  saved: Record<string, unknown> | undefined = undefined
+  /** A node rendered as this node's first native child, ahead of its children. */
+  lead: NativeNode | undefined = undefined
+  /** The node rendered around this node, which is its `lead`. */
+  outer: NativeNode | undefined = undefined
   events: EventEntry | undefined = undefined
   /** A text input's count of edits, which native needs back with its text. */
   eventCount = 0
@@ -149,10 +144,6 @@ const container: Native.ViewKind = { viewName: "" }
 let lastTag = 0
 
 const isColor = /(^c|C)olor$/
-// The layout a wrapper takes from the node it wraps, as React Native's
-// `splitLayoutProps` splits a scroll view's style for its refresh control.
-const isOuter =
-  /^(margin.*|flex|flexGrow|flexShrink|flexBasis|alignSelf|(min|max)(Width|Height)|width|height|position|top|right|bottom|left|transform|transformOrigin|gap|rowGap|columnGap)$/
 const none = {}
 
 /**
@@ -185,18 +176,21 @@ export const make = (options: Options): {
     }
     return out
   }
+  const wrapOf = (outer: NativeNode) => outer.kind.attach!(view)!
+  // The props a wrapper gives the node it wraps, unless the node sets them.
+  // They go in when the node is created: gaining or losing a wrapper changes
+  // its native parent, which recreates it.
+  const defaultsOf = (n: NativeNode) =>
+    n.outer === undefined ? undefined : wrapOf(n.outer).props
   const setNative = (n: NativeNode, name: string, value: unknown) => {
     if (value !== undefined && isColor.test(name)) value = color(value)
-    const wrapper = n.attached
-    const saved = wrapper?.saved
-    if (saved !== undefined) {
-      if (isOuter.test(name)) return put(wrapper!, name, value)
-      // The wrapper's props are defaults: the node's own values win.
-      if (name in saved) {
-        value = (saved[name] = value) ?? wrapper!.kind.attach!(view)![name]
-      }
-    }
-    put(n, name, value)
+    // A wrapper holds the outer props of the node it wraps.
+    const outer = n.outer
+    put(
+      outer !== undefined && wrapOf(outer).outer.test(name) ? outer : n,
+      name,
+      value
+    )
   }
   const put = (n: NativeNode, name: string, value: unknown) => {
     if (n.props[name] === value) return
@@ -204,7 +198,7 @@ export const make = (options: Options): {
     else n.props[name] = value
     // A node not created yet takes all its props at createNode.
     if (n.shadow !== undefined) {
-      ;(n.pending ??= {})[name] = value === undefined ? null : value
+      ;(n.pending ??= {})[name] = value ?? defaultsOf(n)?.[name] ?? null
     }
     markDirty(n)
   }
@@ -218,45 +212,43 @@ export const make = (options: Options): {
   const view: Native.ViewHost = { os, set: setNative, color, command, fire }
   const root = new NativeNode(surface, view)
 
-  // Moves the outer layout of `n` to `to`, replacing that of `to`.
-  const moveOuter = (n: NativeNode, to: NativeNode) => {
+  // Moves the props `outer` matches from `from` to `to`, replacing those of `to`.
+  const move = (from: NativeNode, to: NativeNode, outer: RegExp) => {
     for (const name in to.props) {
-      if (isOuter.test(name)) put(to, name, undefined)
+      if (outer.test(name)) put(to, name, undefined)
     }
-    for (const name in n.props) {
-      if (!isOuter.test(name)) continue
-      put(to, name, n.props[name])
-      put(n, name, undefined)
-    }
-  }
-  const attach = (n: NativeNode, child: NativeNode) => {
-    // A keyed replacement is inserted before the old node is removed.
-    if (n.attached !== undefined) detach(n.attached)
-    n.attached = child
-    child.attachedTo = n
-    const props = child.kind.attach!(view)
-    if (props === undefined) return
-    moveOuter(n, child)
-    const saved: Record<string, unknown> = child.saved = {}
-    for (const name in props) {
-      saved[name] = n.props[name]
-      put(n, name, n.props[name] ?? props[name])
+    for (const name in from.props) {
+      if (!outer.test(name)) continue
+      put(to, name, from.props[name])
+      put(from, name, undefined)
     }
   }
-  const detach = (child: NativeNode) => {
-    const n = child.attachedTo!
-    const saved = child.saved
-    n.attached = child.attachedTo = child.saved = undefined
-    if (saved === undefined) return
-    for (const name in saved) put(n, name, saved[name])
-    moveOuter(child, n)
+  const attach = (to: NativeNode, n: NativeNode) => {
+    const wrap = n.kind.attach!(view)
+    if (wrap === undefined) {
+      to.lead = n
+      return
+    }
+    // A keyed replacement is inserted before the old node is removed, so it
+    // takes the outer props from that node.
+    const from = to.outer ?? to
+    to.outer = n
+    n.lead = to
+    move(from, n, wrap.outer)
+  }
+  const detach = (to: NativeNode, n: NativeNode) => {
+    if (to.lead === n) to.lead = undefined
+    else if (to.outer === n) {
+      to.outer = undefined
+      move(n, to, wrapOf(n).outer)
+    }
   }
   // A node with a wrapper renders inside it, so the wrapper changes with it.
   const place = (n: NativeNode): NativeNode => {
-    const wrapper = n.attached
-    if (wrapper?.saved === undefined) return n
-    if (n.dirty) wrapper.dirty = wrapper.kidsChanged = true
-    return wrapper
+    const outer = n.outer
+    if (outer === undefined) return n
+    if (n.dirty) outer.dirty = outer.kidsChanged = true
+    return outer
   }
 
   const viewNameOf = (n: NativeNode): string => {
@@ -283,7 +275,14 @@ export const make = (options: Options): {
     if (n.shadow === undefined) {
       n.viewName = viewName
       n.parentTag = parentTag
-      shadow = createNode(n.tag, viewName, rootTag, n.props, n)
+      const defaults = defaultsOf(n)
+      shadow = createNode(
+        n.tag,
+        viewName,
+        rootTag,
+        defaults === undefined ? n.props : { ...defaults, ...n.props },
+        n
+      )
     } else if (n.kidsChanged) {
       shadow = pending === undefined
         ? cloneChildren(n.shadow)
@@ -295,19 +294,15 @@ export const make = (options: Options): {
     pending = undefined
     n.kidsChanged = false
     const textual = n.kind.text === true
-    const attached = n.attached
-    if (attached !== undefined && attached.saved === undefined) {
-      appendChild(shadow, build(attached, n.tag))
-    }
+    if (n.lead !== undefined) appendChild(shadow, build(n.lead, n.tag))
     for (let k = n.first; k !== undefined; k = k.next) {
       // Outside text, the renderer's only text is the empty node a blank
       // view leaves, which native can't lay out.
-      if ((k.kind === rawText && !textual) || k.attachedTo !== undefined) {
+      if ((k.kind === rawText && !textual) || k.kind.attach !== undefined) {
         continue
       }
       appendChild(shadow, build(place(k), n.tag))
     }
-    if (n.saved !== undefined) appendChild(shadow, build(n.attachedTo!, n.tag))
     return n.shadow = shadow
   }
 
@@ -363,7 +358,7 @@ export const make = (options: Options): {
     remove(n) {
       const parent = n.parent
       if (parent === undefined) return
-      if (n.attachedTo !== undefined) detach(n)
+      if (n.kind.attach !== undefined) detach(host.parentOf(n)!, n)
       if (n.prev === undefined) parent.first = n.next
       else n.prev.next = n.next
       if (n.next === undefined) parent.last = n.prev
@@ -401,7 +396,7 @@ export const make = (options: Options): {
         root.kidsChanged = false
         const set = ui.createChildSet(rootTag)
         for (let k = root.first; k !== undefined; k = k.next) {
-          if (k.kind !== rawText && k.attachedTo === undefined) {
+          if (k.kind !== rawText && k.kind.attach === undefined) {
             ui.appendChildToSet(set, build(place(k), rootTag))
           }
         }
