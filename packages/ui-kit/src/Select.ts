@@ -96,8 +96,9 @@
  * opening. In the popup, ArrowDown, ArrowUp, Home and End move between
  * items, disabled ones included, and typing moves to the next item whose
  * label starts with what's typed, skipping disabled ones. Enter and Space
- * pick the focused item. Escape closes the popup, and Shift+Tab closes it
- * and returns focus to the trigger.
+ * pick the focused item. Escape closes the popup, also on the trigger
+ * before the popup has taken focus, and Shift+Tab closes it and returns
+ * focus to the trigger.
  *
  * **Placement**
  *
@@ -349,7 +350,7 @@ export type SelectInteraction = typeof SelectInteraction.Type
  * - `"item-press"`: an item was picked
  * - `"outside-press"`: a press outside the trigger and the popup, other
  *   than on a scrollbar
- * - `"escape-key"`: Escape in the popup
+ * - `"escape-key"`: Escape in the popup, or on the trigger while it's open
  * - `"focus-out"`: focus left the trigger and the popup, or Shift+Tab in
  *   the popup
  * - `"close-press"`: the visually hidden dismiss button in a `modal`
@@ -1456,6 +1457,9 @@ export const makeSelect = <V extends string>(
       ClickedTrigger: ($, { pointerType }) => toggle($, methodOf(pointerType)),
       PressedTriggerKey: ($, { key }) => {
         const props = $.props
+        if (key === "Escape") {
+          return dismiss($.model, $, "escape-key", "keyboard")
+        }
         if (props.disabled === true) return $.model
         if (key === "ArrowDown" || key === "ArrowUp") {
           return props.open
@@ -1712,8 +1716,9 @@ export const makeSelect = <V extends string>(
             (event) =>
               event.composing
                 ? undefined
-                : (arrowsOpen &&
-                    (event.key === "ArrowDown" || event.key === "ArrowUp")) ||
+                : (open && event.key === "Escape") ||
+                    (arrowsOpen &&
+                      (event.key === "ArrowDown" || event.key === "ArrowUp")) ||
                     (Typeahead.isPrintable(event) &&
                       (event.key !== " " ||
                         Typeahead.isTyping(model.typeahead)))
