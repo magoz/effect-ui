@@ -332,6 +332,18 @@ describe("Select", () => {
       assert.strictEqual(partsOf(scene).highlighted, "solar")
     }))
 
+  it.effect("Escape on the trigger closes an open popup that hasn't taken focus yet", () =>
+    Effect.gen(function*() {
+      const scene = yield* open()
+      // The popup takes focus a frame after it opens: until then keys go to the trigger.
+      scene.fire(trigger, "keydown", key("Escape")).emitted(
+        dismissed("escape-key")
+      ).expectDefaultPrevented()
+      scene.props({ open: false, items })
+      // A closed Select leaves Escape to the page, such as a dialog around it.
+      scene.fire(trigger, "keydown", key("Escape")).expectIgnored()
+    }))
+
   it.effect("arrows, Home and End move between items without wrapping, and Shift+Tab closes", () =>
     Effect.gen(function*() {
       const scene = yield* open({ value: "light" })
