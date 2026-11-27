@@ -109,6 +109,10 @@ export class NativeNode {
   kidsChanged = false
   /** A scroll view's content container: its only child, holding its children. */
   inner: NativeNode | undefined = undefined
+  /** The child rendered around this node, as its `ViewKind`'s `wrap` asks. */
+  wrapper: NativeNode | undefined = undefined
+  /** The parent this node renders around. */
+  wraps: NativeNode | undefined = undefined
   events: EventEntry | undefined = undefined
   /** A text input's count of edits, which native needs back with its text. */
   eventCount = 0
@@ -140,6 +144,10 @@ const container: Native.ViewKind = { viewName: "" }
 let lastTag = 0
 
 const isColor = /(^c|C)olor$/
+// The layout a wrapper takes from the node it wraps, as React Native's
+// `splitLayoutProps` splits a scroll view's style for its refresh control.
+const isOuter =
+  /^(margin.*|flex|flexGrow|flexShrink|flexBasis|alignSelf|(min|max)(Width|Height)|width|height|position|top|right|bottom|left|transform|transformOrigin|gap|rowGap|columnGap)$/
 const none = {}
 
 /**
@@ -174,6 +182,13 @@ export const make = (options: Options): {
   }
   const setNative = (n: NativeNode, name: string, value: unknown) => {
     if (value !== undefined && isColor.test(name)) value = color(value)
+    put(
+      n.wrapper !== undefined && isOuter.test(name) ? n.wrapper : n,
+      name,
+      value
+    )
+  }
+  const put = (n: NativeNode, name: string, value: unknown) => {
     if (n.props[name] === value) return
     if (value === undefined) delete n.props[name]
     else n.props[name] = value
@@ -192,6 +207,39 @@ export const make = (options: Options): {
   }
   const view: Native.ViewHost = { os, set: setNative, color, command, fire }
   const root = new NativeNode(surface, view)
+
+  // Moves the outer layout of `n` to `to`, replacing that of `to`.
+  const moveOuter = (n: NativeNode, to: NativeNode) => {
+    for (const name in to.props) {
+      if (isOuter.test(name)) put(to, name, undefined)
+    }
+    for (const name in n.props) {
+      if (!isOuter.test(name)) continue
+      put(to, name, n.props[name])
+      put(n, name, undefined)
+    }
+  }
+  const wrap = (n: NativeNode, wrapper: NativeNode) => {
+    const props = wrapper.kind.wrap!(view)
+    if (props === undefined) return
+    n.wrapper = wrapper
+    wrapper.wraps = n
+    moveOuter(n, wrapper)
+    for (const name in props) put(n, name, props[name])
+  }
+  const unwrap = (wrapper: NativeNode) => {
+    const n = wrapper.wraps!
+    n.wrapper = wrapper.wraps = undefined
+    for (const name in wrapper.kind.wrap!(view)) put(n, name, undefined)
+    moveOuter(wrapper, n)
+  }
+  // A node with a wrapper renders inside it, so the wrapper changes with it.
+  const place = (n: NativeNode): NativeNode => {
+    const wrapper = n.wrapper
+    if (wrapper === undefined) return n
+    if (n.dirty) wrapper.dirty = wrapper.kidsChanged = true
+    return wrapper
+  }
 
   const viewNameOf = (n: NativeNode): string => {
     const name = n.kind.viewName
@@ -232,13 +280,14 @@ export const make = (options: Options): {
     for (let k = n.first; k !== undefined; k = k.next) {
       // Outside text, the renderer's only text is the empty node a blank
       // view leaves, which native can't lay out.
-      if (k.kind === rawText && !textual) continue
-      appendChild(shadow, build(k, n.tag))
+      if ((k.kind === rawText && !textual) || k.wraps !== undefined) continue
+      appendChild(shadow, build(place(k), n.tag))
     }
+    if (n.wraps !== undefined) appendChild(shadow, build(n.wraps, n.tag))
     return n.shadow = shadow
   }
 
-  const unwrap = (n: NativeNode): NativeNode => n.inner ?? n
+  const contentOf = (n: NativeNode): NativeNode => n.inner ?? n
 
   const host: Renderer.Host<NativeNode> = {
     elements: [Native.name],
@@ -274,7 +323,8 @@ export const make = (options: Options): {
     },
     insertBefore(parent, n, ref) {
       if (n.parent !== undefined) host.remove(n)
-      parent = unwrap(parent)
+      if (n.kind.wrap !== undefined) wrap(parent, n)
+      parent = contentOf(parent)
       const prev = ref === undefined ? parent.last : ref.prev
       n.parent = parent
       n.prev = prev
@@ -289,6 +339,7 @@ export const make = (options: Options): {
     remove(n) {
       const parent = n.parent
       if (parent === undefined) return
+      if (n.wraps !== undefined) unwrap(n)
       if (n.prev === undefined) parent.first = n.next
       else n.prev.next = n.next
       if (n.next === undefined) parent.last = n.prev
@@ -308,14 +359,14 @@ export const make = (options: Options): {
       const was: object = n.events?.handlers ?? none
       n.events = { handlers, dispatch }
       for (const name in was) {
-        if (!(name in handlers)) setNative(n, propOf(name), undefined)
+        if (!(name in handlers)) setProp(n, propOf(name), undefined)
       }
       for (const name in handlers) {
         if (name in was) continue
         // A flattened view has no native view to receive touches. Native
         // sends other events only to a view whose `onEvent` prop is true.
         if (name === "press") setNative(n, "collapsable", false)
-        else setNative(n, propOf(name), true)
+        else setProp(n, propOf(name), true)
       }
     },
     commit() {
@@ -324,7 +375,9 @@ export const make = (options: Options): {
         root.kidsChanged = false
         const set = ui.createChildSet(rootTag)
         for (let k = root.first; k !== undefined; k = k.next) {
-          if (k.kind !== rawText) ui.appendChildToSet(set, build(k, rootTag))
+          if (k.kind !== rawText && k.wraps === undefined) {
+            ui.appendChildToSet(set, build(place(k), rootTag))
+          }
         }
         ui.completeRoot(rootTag, set)
       }
@@ -337,6 +390,7 @@ export const make = (options: Options): {
     blur: (n) => command(n, "blur"),
     scrollTo: (n, x, y, animated = true) =>
       command(n, "scrollTo", [x, y, animated]),
+    scrollToEnd: (n, animated = true) => command(n, "scrollToEnd", [animated]),
     measure(n) {
       const rect = n.shadow === undefined
         ? undefined
