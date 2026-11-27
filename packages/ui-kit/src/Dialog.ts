@@ -78,7 +78,8 @@
  *
  * When the dialog opens, focus moves to the `initialFocus` element, or else
  * to the first element in the popup that Tab reaches, or else to the popup.
- * Focus already inside the popup stays. Opened by touch, it focuses the popup
+ * Focus already inside the popup stays, as does focus the user moved inside
+ * before that first frame. Opened by touch, it focuses the popup
  * instead of the first field, so the on-screen keyboard doesn't open, but
  * still focuses an `initialFocus` element. `initialFocus: false` leaves focus
  * where it is. When the focused element inside is removed or hidden, focus
@@ -271,6 +272,7 @@ import {
 } from "./internal/interaction.ts"
 import {
   type Claim,
+  handingOff,
   handOff,
   join,
   type Layer,
@@ -648,6 +650,9 @@ const TrackDialog = Mount.makeStream(
       let before: HTMLElement | null = isHTMLElement(active) && !focusInside
         ? active
         : null
+      // Whether focus moved inside since the dialog showed, by neither the kit
+      // nor the browser's own focusing on show: the opening frame leaves it.
+      let movedIn = false
       const visited: Array<HTMLElement> = []
       let added = new WeakSet<Node>()
       const record = (records: ReadonlyArray<MutationRecord>) => {
@@ -671,6 +676,8 @@ const TrackDialog = Mount.makeStream(
       const focusFirst = (from: Element | null) => {
         const root = popup()
         if (root.contains(from)) return
+        // Focus moved inside before this frame (a quick click or typing): it stays.
+        if (movedIn && root.contains(focusedNow())) return
         if (!current.initialFocus) {
           const focused = focusedNow()
           if (focused === null || !node.contains(focused)) return
@@ -838,6 +845,7 @@ const TrackDialog = Mount.makeStream(
         else if (isHTMLElement(target) && visited.push(target) > 20) {
           visited.shift()
         }
+        if (focusInside && !handingOff()) movedIn = true
         if (
           focusInside || target === null || current.modal !== false ||
           !current.open || !showed
@@ -866,7 +874,8 @@ const TrackDialog = Mount.makeStream(
       }
       const observer = new MutationObserver(recover)
 
-      const opening = (from: Element | null) =>
+      const opening = (from: Element | null) => {
+        movedIn = false
         frame(() => {
           if (current.open && topmost("focus")) focusFirst(from)
           const focused = focusedNow()
@@ -876,6 +885,7 @@ const TrackDialog = Mount.makeStream(
             frame(() => send(DialogMessage.RenderedFirstFrame()))
           }
         })
+      }
 
       const parentsOf = () =>
         stack.layers.filter((other) => other.node.contains(node))

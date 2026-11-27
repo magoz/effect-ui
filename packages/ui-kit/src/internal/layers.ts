@@ -71,6 +71,9 @@ export const handOff = (
   }
 }
 
+/** Whether the kit is moving focus itself right now (`handOff`). */
+export const handingOff = (): boolean => handing > 0
+
 const topOf = (stack: Stack, claim: Claim): Layer | undefined =>
   claim === "focus-out" && (handing > 0 || stack.pressed !== undefined)
     ? undefined
