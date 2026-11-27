@@ -104,21 +104,27 @@ export const changes = (self: MountArgs): Stream.Stream<any> =>
       since: 0
     }
     if (!self.closed) self.readers.add(reader)
-    const pull = Effect.suspend(() => {
-      if (self.closed) return done
-      if (reader.unread.length > 0) return Effect.succeed(read(reader, []))
-      return Effect.flatMap(
-        Effect.callback<unknown, Cause.Done>((resume) => {
-          reader.resume = resume
-          reader.since = self.published
-          self.order.add(reader)
-          return Effect.sync(() => {
-            reader.resume = undefined
-          })
-        }),
-        // The close can come between the publish and this reader's turn.
-        (args) => self.closed ? done : Effect.succeed(read(reader, [args]))
-      )
+    // The checks and the wait happen in one step: a fiber can yield between two steps, and args
+    // published then would stay unread until the next publish.
+    const pull = Effect.callback<
+      Arr.NonEmptyReadonlyArray<unknown>,
+      Cause.Done
+    >((resume) => {
+      if (self.closed) return resume(done)
+      if (reader.unread.length > 0) {
+        return resume(Effect.succeed(read(reader, [])))
+      }
+      reader.resume = (next) =>
+        resume(Effect.flatMap(
+          next,
+          // The close can come between the publish and this reader's turn.
+          (args) => self.closed ? done : Effect.succeed(read(reader, [args]))
+        ))
+      reader.since = self.published
+      self.order.add(reader)
+      return Effect.sync(() => {
+        reader.resume = undefined
+      })
     })
     return Effect.as(
       Scope.addFinalizer(
