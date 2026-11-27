@@ -323,6 +323,13 @@ export interface HoverPayload {
  *
  * **Details**
  *
+ * `key` is what the key types with the current layout and modifiers, and
+ * `code` is the key's physical place on the keyboard, such as `"KeyW"` or
+ * `"Digit1"`, whatever the layout: match `code` for a shortcut that stays put
+ * across layouts, or with Option on macOS, where `key` is the typed
+ * character (`"∑"` for Option+W). `code` is `""` for an event that has none,
+ * such as one dispatched without it.
+ *
  * `repeat` is true while a key is held down and firing auto-repeats.
  *
  * `editable` is true when the event's innermost target (through open shadow
@@ -341,6 +348,7 @@ export interface HoverPayload {
  */
 export interface KeyPayload extends SelectionPayload {
   readonly key: string
+  readonly code: string
   readonly shift: boolean
   readonly ctrl: boolean
   readonly alt: boolean
