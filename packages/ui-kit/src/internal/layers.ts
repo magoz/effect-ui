@@ -1,4 +1,4 @@
-import { perDocument } from "./dom.ts"
+import { focusVisible as ringed, perDocument } from "./dom.ts"
 import { onPressClick, trackComposing } from "./interaction.ts"
 import { isAndroid } from "./platform.ts"
 import { frameOf } from "./transition.ts"
@@ -69,6 +69,8 @@ export const handOff = (
   const focusVisible = visible || (hidden ? false : undefined)
   handing++
   try {
+    // A focused element keeps its ring through a new `focus()`: drop it first.
+    if (hidden && ringed(element)) element.blur()
     element.focus({ preventScroll: true, focusVisible } as FocusOptions)
   } finally {
     handing--

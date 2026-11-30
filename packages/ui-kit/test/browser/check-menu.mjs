@@ -68,6 +68,12 @@ await run("menu", async ({ browser, expect, failures, url }) => {
   )
   await page.locator("#cancel").waitFor()
   await page.waitForFunction(() => document.activeElement.id === "cancel")
+  // Past the frame the dialog moves focus in, before the next paint.
+  await page.evaluate(() =>
+    new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))
+    )
+  )
   const confirmed = await ringed()
   expect(
     !confirmed[1],

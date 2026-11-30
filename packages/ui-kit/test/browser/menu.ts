@@ -68,7 +68,8 @@ const Page = Html.component({
           h.div(
             dialog.portal(h.div)?.children(
               dialog.popup(h.div).children(
-                dialog.close(h.button.attr("id", "cancel")).children("Cancel")
+                dialog.initialFocus(dialog.close(h.button.attr("id", "cancel")))
+                  .children("Cancel")
               )
             )
           )

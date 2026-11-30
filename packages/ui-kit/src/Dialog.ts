@@ -930,6 +930,15 @@ const TrackDialog = Mount.makeStream(
           const moved = moves > since && showsIn(popup(), focusedNow())
           if (current.open && topmost("focus") && !moved) {
             focusFirst(from, fromRingless)
+          } else if (
+            moved && fromRingless && current.openMethod !== "keyboard"
+          ) {
+            // Showing the popover ran the browser's autofocus on the
+            // `initialFocus` element, which rings it: hand it a focus without.
+            const focused = focusedNow()
+            if (isHTMLElement(focused) && focused.hasAttribute("autofocus")) {
+              handOff(focused, false, true)
+            }
           }
           const focused = focusedNow()
           focusInside = node.contains(focused)
