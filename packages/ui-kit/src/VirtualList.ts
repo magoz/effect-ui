@@ -917,6 +917,10 @@ const TrackVirtualList = Mount.makeStream(
             (applied === null ||
               !Virtualizer.sameScrollTo(applied, request.scrollTo))
           ) {
+            // A scroll made before the request, whose event hasn't fired yet,
+            // is taken here: the request starts from it, and the event can't
+            // later read as a move that drops the request.
+            if (movedByUser()) capture()
             halt()
             applied = request.scrollTo
             pinned = request
