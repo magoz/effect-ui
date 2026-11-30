@@ -498,14 +498,21 @@ const TrackVirtualList = Mount.makeStream(
           viewport ?? document.scrollingElement ?? document.documentElement
         const moved = () => {
           const element = scroller()
+          const top = scrollTop()
           // A list shorter than its viewport can't scroll: its top is 0.
-          return !Virtualizer.same(
-            scrollTop(),
-            Math.min(
-              seen,
-              Math.max(0, element.scrollHeight - element.clientHeight)
+          if (
+            !Virtualizer.same(
+              top,
+              Math.min(
+                seen,
+                Math.max(0, element.scrollHeight - element.clientHeight)
+              )
             )
-          )
+          ) return true
+          // The list shrank under the scroll and clamped it there, so a growth
+          // after it doesn't read as a move.
+          seen = top
+          return false
         }
         const movedByUser = () => {
           const user = moved()
