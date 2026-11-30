@@ -1,5 +1,5 @@
 import { UiSchema } from "@effect/ui"
-import { Combobox, Menu } from "@effect/ui-kit"
+import { Combobox, Dialog, Menu } from "@effect/ui-kit"
 import { BrowserHost, Html, HtmlScheduler } from "@effect/ui/html"
 import { Effect, Layer, Schema } from "effect"
 
@@ -10,11 +10,11 @@ const items = [
 
 const Message = UiSchema.TaggedEnum({
   Toggled: {
-    which: Schema.Literals(["menu", "combobox"]),
+    which: Schema.Literals(["menu", "combobox", "confirm", "named"]),
     open: Schema.Boolean
   }
 })
-const toggle = (which: "menu" | "combobox") => ({
+const toggle = (which: "menu" | "combobox" | "confirm" | "named") => ({
   RequestedOpen: () => Message.Toggled({ which, open: true }),
   RequestedClose: () => Message.Toggled({ which, open: false })
 })
@@ -23,10 +23,15 @@ const ignored = () => undefined
 const Page = Html.component({
   name: "Page",
   props: Schema.Struct({ decline: Schema.Boolean }),
-  model: Schema.Struct({ menu: Schema.Boolean, combobox: Schema.Boolean }),
+  model: Schema.Struct({
+    menu: Schema.Boolean,
+    combobox: Schema.Boolean,
+    confirm: Schema.Boolean,
+    named: Schema.Boolean
+  }),
   message: Message
 }).make({
-  init: () => ({ menu: false, combobox: false }),
+  init: () => ({ menu: false, combobox: false, confirm: false, named: false }),
   update: {
     Toggled: ($, { open, which }) =>
       $.evolve({ [which]: open && !$.props.decline })
@@ -37,7 +42,8 @@ const Page = Html.component({
         props: { open: model.menu, items },
         onEmit: {
           ...toggle("menu"),
-          Picked: ignored,
+          // A pick opens a dialog, as a delete asks to confirm.
+          Picked: () => Message.Toggled({ which: "confirm", open: true }),
           Highlighted: ignored,
           RequestedQuery: ignored,
           Settled: ignored
@@ -53,6 +59,36 @@ const Page = Html.component({
                   menu.item({ element: h.div, value }).children(label)
                 )
               )
+            )
+          )
+      }),
+      Dialog(h, {
+        key: "confirm",
+        props: { open: model.confirm },
+        onEmit: { ...toggle("confirm"), Settled: ignored },
+        view: (dialog) =>
+          h.div(
+            dialog.portal(h.div)?.children(
+              dialog.popup(h.div).children(
+                dialog.initialFocus(dialog.close(h.button.attr("id", "cancel")))
+                  .children("Cancel")
+              )
+            )
+          )
+      }),
+      // A button that opens a dialog with a text field, which rings it.
+      h.button.attr("id", "name").on(
+        "click",
+        Message.Toggled({ which: "named", open: true })
+      ).children("Name"),
+      Dialog(h, {
+        key: "named",
+        props: { open: model.named },
+        onEmit: { ...toggle("named"), Settled: ignored },
+        view: (dialog) =>
+          h.div(
+            dialog.portal(h.div)?.children(
+              dialog.popup(h.div).children(h.input.attr("id", "named"))
             )
           )
       }),

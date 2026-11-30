@@ -1,4 +1,4 @@
-import { perDocument } from "./dom.ts"
+import { focusVisible as ringed, perDocument, takesTyping } from "./dom.ts"
 import { onPressClick, trackComposing } from "./interaction.ts"
 import { isAndroid } from "./platform.ts"
 import { frameOf } from "./transition.ts"
@@ -60,13 +60,19 @@ let handing = 0
 // Focus the kit moves itself, which doesn't count as focus leaving a layer.
 export const handOff = (
   element: HTMLElement | null | undefined,
-  visible = false
+  visible = false,
+  // No ring, as the element focus moves from showed none.
+  hidden = false
 ): void => {
   if (element == null) return
-  // Never `false`, which hides a focus ring the browser would draw.
-  const focusVisible = visible || undefined
+  // `false` only when asked, as it hides a focus ring the browser would draw,
+  // and never for a field that takes typing, which the browser always rings.
+  const focusVisible = visible ||
+    (hidden && !takesTyping(element) ? false : undefined)
   handing++
   try {
+    // A focused element keeps its ring through a new `focus()`: drop it first.
+    if (focusVisible === false && ringed(element)) element.blur()
     element.focus({ preventScroll: true, focusVisible } as FocusOptions)
   } finally {
     handing--

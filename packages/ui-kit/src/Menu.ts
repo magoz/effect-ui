@@ -1391,6 +1391,9 @@ const TrackMenuArgs = {
   touch: Schema.Boolean,
   nested: Schema.Boolean,
   initialFocus: Schema.Boolean,
+  // Opened by a pointer: a mouse, finger or pen press, or a hover (whose
+  // items a pointer highlights too). Not by a key.
+  pressOpened: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   scroll: Schema.Boolean,
   pressing: Schema.Boolean,
@@ -1506,6 +1509,16 @@ const watch = (
       layer.inert = false
     }
 
+    // A press that opens the menu keeps focus off its trigger, so the browser
+    // never sees the pointer move focus and rings each element the menu
+    // focuses after it. They show none, but for an item a key highlighted.
+    // A hover open focuses nothing until the pointer highlights an item,
+    // which shows no ring either.
+    const ringless = (byKey: boolean): FocusOptions =>
+      current.pressOpened && !byKey
+        ? { preventScroll: true, focusVisible: false } as FocusOptions
+        : { preventScroll: true }
+
     const focusActive = (scroll: boolean) => {
       if (!current.open) return
       const item = current.active === null
@@ -1524,11 +1537,11 @@ const watch = (
           current.initialFocus && document.activeElement !== popup() &&
           node.contains(document.activeElement)
         ) {
-          popup().focus({ preventScroll: true })
+          popup().focus(ringless(scroll))
         }
         return
       }
-      if (document.activeElement !== item) item.focus({ preventScroll: true })
+      if (document.activeElement !== item) item.focus(ringless(scroll))
       if (scroll) item.scrollIntoView?.({ block: "nearest" })
     }
 
@@ -1589,7 +1602,7 @@ const watch = (
       const field = input()
       if (field !== null) field.focus({ preventScroll: true })
       else if (current.active !== null) focusActive(false)
-      else if (current.initialFocus) popup().focus({ preventScroll: true })
+      else if (current.initialFocus) popup().focus(ringless(false))
       if (node.contains(document.activeElement)) keepFocus(anchor)
       if (!current.started) {
         frame(() => frame(() => send(MenuMessage.RenderedFirstFrame())))
@@ -1606,8 +1619,11 @@ const watch = (
       if (current.finalFocus && (lost || !current.focusLeft)) {
         const target = returnTo()
         const visible = current.closeMethod === "keyboard"
+        // A close the consumer makes leaves it to the browser (ui#242).
+        const hidden = current.pressOpened && current.closeMethod !== null &&
+          !visible
         const restore = () =>
-          focusFinal(document, current.popupId, target, lost, visible)
+          focusFinal(document, current.popupId, target, lost, visible, hidden)
         // A sibling menu of the menubar that opens in the same render is patched after this one closes.
         if (current.menubar && !current.nested) {
           queueMicrotask(() => siblingOpened(target) || restore())
@@ -3350,6 +3366,7 @@ export const Menu = Html.component({
           touch: openMethod === "touch",
           nested,
           initialFocus: !hovered && !(nested && openMethod !== "keyboard"),
+          pressOpened: openMethod !== null && openMethod !== "keyboard",
           active: highlighted !== null && items.has(highlighted)
             ? itemId(highlighted)
             : null,
