@@ -764,6 +764,55 @@ describe("ToastProvider expandOnTap", { concurrent: false }, () => {
       assert.isFalse(region.hasAttribute("data-expanded"))
     }))
 
+  it.effect("a tap on a lone toast expands it and pauses its timer, until a tap outside", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(1000, { expandOnTap: true })
+      const dismissed = () => document.querySelector("output")!.textContent
+      byId("post")!.click()
+      byId("complete")!.click()
+      yield* tick
+
+      tap(byId("t1")!)
+      yield* tick
+      assert.isTrue(region.hasAttribute("data-expanded"))
+      yield* TestClock.adjust("1000 millis")
+      yield* tick
+      assert.strictEqual(dismissed(), "")
+
+      tap(document.body)
+      yield* tick
+      assert.isFalse(region.hasAttribute("data-expanded"))
+      yield* TestClock.adjust("1000 millis")
+      yield* tick
+      assert.strictEqual(dismissed(), "t1")
+    }))
+
+  it.effect("a drag doesn't expand the stack, and a drag outside doesn't collapse it", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(0, { expandOnTap: true })
+      byId("post")!.click()
+      byId("post")!.click()
+      yield* tick
+
+      // A finger moved past the tap slop sends no tap, though a click may
+      // follow in a browser that still takes it for one.
+      drag(byId("t2")!, 30, 3)
+      release(byId("t2")!, 30)
+      yield* tick
+      assert.isFalse(region.hasAttribute("data-expanded"))
+
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(region.hasAttribute("data-expanded"))
+      drag(document.body, 40, 3)
+      release(document.body, 40)
+      document.body.dispatchEvent(
+        new PointerEvent("click", { pointerType: "touch", bubbles: true })
+      )
+      yield* tick
+      assert.isTrue(region.hasAttribute("data-expanded"))
+    }))
+
   it.effect("a mouse's press and click don't expand the stack", () =>
     Effect.gen(function*() {
       const { byId, region } = yield* mountPage(0, { expandOnTap: true })

@@ -61,11 +61,12 @@
  *
  * The stack is expanded while the pointer is on the viewport or keyboard
  * focus is in it. A finger doesn't hover, so a tap doesn't expand it, unless
- * the provider has `expandOnTap`: then a tap on the viewport expands the
- * stack while two toasts or more show, until a tap outside it or until one
- * toast or none shows, as after a tap on an action that closes its toast. `data-behind` marks the content of every toast but the
- * front one. `data-limited` marks a toast past the provider's `limit`,
- * which is also `inert`.
+ * the provider has `expandOnTap`: then a tap on the viewport (a finger or
+ * pen lifted within 10px of its press) expands the stack until a tap outside
+ * it, or until closing toasts leaves one or none. A drag never counts.
+ * `data-behind` marks the content of every toast but the front one.
+ * `data-limited` marks a toast past the provider's `limit`, which is also
+ * `inert`.
  *
  * `root` sets `--toast-index`, the toast's place from the front,
  * `--toast-offset-y`, the height of the toasts in front of it, and
@@ -479,7 +480,16 @@ const ToastProviderMessage = UiSchema.TaggedEnum({
   PressedEscape: { id: Schema.String },
   EnteredViewport: {},
   LeftViewport: {},
-  TappedViewport: {},
+  PressedViewport: {
+    pointerId: Schema.Number,
+    x: Schema.Number,
+    y: Schema.Number
+  },
+  LiftedInViewport: {
+    pointerId: Schema.Number,
+    x: Schema.Number,
+    y: Schema.Number
+  },
   TappedOutside: {},
   FocusedViewport: {},
   BlurredViewport: {},
@@ -506,7 +516,8 @@ const Entry = Schema.Struct({
 type Entry = typeof Entry.Type
 
 // Newest first. `hovering`: the pointer is on the viewport. `tapped`: a
-// finger tapped it, with `expandOnTap`, and hasn't tapped outside. `focused`:
+// finger tapped it, with `expandOnTap`, and hasn't tapped outside. `press`:
+// where a finger or pen pressed on it, until it lifts. `focused`:
 // keyboard focus is in it. `windowFocused`: the window has focus.
 // `visible`: the page isn't hidden. `swiping`: the toasts being dragged.
 // The timers run only while all five allow it.
@@ -514,6 +525,9 @@ const ToastProviderModel = Schema.Struct({
   toasts: Schema.Array(Entry),
   hovering: Schema.Boolean,
   tapped: Schema.Boolean,
+  press: Schema.NullOr(
+    Schema.Struct({ id: Schema.Number, x: Schema.Number, y: Schema.Number })
+  ),
   focused: Schema.Boolean,
   windowFocused: Schema.Boolean,
   visible: Schema.Boolean,
@@ -601,6 +615,21 @@ const exited = (node: HTMLElement) =>
       )
     )
   }))
+
+// A finger or pen lifted this far, in px, or further from its press dragged
+// rather than tapped.
+const tapSlop = 10
+
+// Whether a press lifted at `lift` was a tap: the lift a browser follows
+// with the mouse events and click it sends for a tap, as a drag or a scroll
+// sends neither.
+const tapOf = (
+  press: { readonly x: number; readonly y: number },
+  lift: { readonly x: number; readonly y: number }
+): boolean => Math.hypot(lift.x - press.x, lift.y - press.y) < tapSlop
+
+const isTapPointer = (pointerType: string | undefined): boolean =>
+  pointerType === "touch" || pointerType === "pen"
 
 const movementX = "--toast-swipe-movement-x"
 const movementY = "--toast-swipe-movement-y"
@@ -753,7 +782,6 @@ type ViewportFact =
   | "FocusedViewport"
   | "BlurredViewport"
   | "LeftViewport"
-  | "TappedViewport"
   | "TappedOutside"
 
 // Distinguishes this provider's toast roots from nested dialogs and other providers.
@@ -782,9 +810,12 @@ const TrackViewport = Mount.makeStream(
       Effect.gen(function*() {
         const document = node.ownerDocument
         let { empty, expandOnTap, hovering, tapped, topLayer } = args
-        // The kind of pointer that last pressed, since a click's own
-        // `pointerType` isn't set in every browser.
-        let pressedBy = ""
+        // Where a finger or pen pressed, until it lifts or is cancelled.
+        let press: {
+          readonly id: number
+          readonly x: number
+          readonly y: number
+        } | null = null
         let unkeep = () => {}
         let focused = false
         const toastRoot = attrSelector(rootAttr, args.id)
@@ -895,28 +926,36 @@ const TrackViewport = Mount.makeStream(
           }
         }
         const onPointerDown = (event: PointerEvent) => {
-          pressedBy = event.pointerType
+          press = isTapPointer(event.pointerType)
+            ? { id: event.pointerId, x: event.clientX, y: event.clientY }
+            : null
         }
-        // A tap's click, inside the viewport or out. A drag sends none. Each
-        // click answers the press before it, at most once. The Model decides
-        // whether a tap inside expands, as the tap may also close a toast.
-        const onClick = (event: MouseEvent) => {
-          const touched = pressedBy === "touch"
-          pressedBy = ""
-          if (!touched) return
-          if (event.composedPath().includes(node)) {
-            if (!empty) Queue.offerUnsafe(queue, "TappedViewport")
-          } else if (tapped) Queue.offerUnsafe(queue, "TappedOutside")
+        // A tap outside the viewport, while a tap holds the stack open,
+        // closes it, as `tapOf` tells a tap from a drag. A tap inside is the
+        // viewport's own `pointerup`, which the provider hears in order with
+        // an action's click.
+        const onPointerUp = (event: PointerEvent) => {
+          if (press === null || event.pointerId !== press.id) return
+          const tap = tapOf(press, { x: event.clientX, y: event.clientY })
+          press = null
+          if (tap && tapped && !event.composedPath().includes(node)) {
+            Queue.offerUnsafe(queue, "TappedOutside")
+          }
         }
-        // The document hears presses and clicks only with `expandOnTap`.
+        const onPointerCancel = () => {
+          press = null
+        }
+        // The document hears presses only with `expandOnTap`.
         let untap = () => {}
         const listenForTaps = () => {
           untap()
+          press = null
           if (!expandOnTap) return (untap = () => {})
           const controller = new AbortController()
           const options = { capture: true, signal: controller.signal }
           document.addEventListener("pointerdown", onPointerDown, options)
-          document.addEventListener("click", onClick, options)
+          document.addEventListener("pointerup", onPointerUp, options)
+          document.addEventListener("pointercancel", onPointerCancel, options)
           untap = () => controller.abort()
         }
         const handOff = (records: ReadonlyArray<MutationRecord>) => {
@@ -1177,6 +1216,7 @@ export const ToastProvider = Html.component({
     toasts: [],
     hovering: false,
     tapped: false,
+    press: null,
     focused: false,
     windowFocused: true,
     visible: true,
@@ -1220,12 +1260,20 @@ export const ToastProvider = Html.component({
       settle($, UiStruct.evolve($.model, { hovering: true })),
     LeftViewport: ($) =>
       settle($, UiStruct.evolve($.model, { hovering: false })),
-    // A tap on an action may close its toast first: with one toast or none
-    // left, the stack stays collapsed, as `close` leaves it.
-    TappedViewport: ($) =>
-      $.model.tapped || showingOf($.model.toasts) <= 1
-        ? $.model
-        : settle($, UiStruct.evolve($.model, { tapped: true })),
+    PressedViewport: ($, { pointerId, x, y }) =>
+      UiStruct.evolve($.model, { press: { id: pointerId, x, y } }),
+    // A tap expands the stack at its lift, before the click that follows it,
+    // so an action's close comes after and leaves it collapsed with one toast
+    // or none left, as sonner's mouse events after a tap expand it first.
+    LiftedInViewport: ($, { pointerId, x, y }) => {
+      const { press } = $.model
+      if (press === null || press.id !== pointerId) return $.model
+      const next = UiStruct.evolve($.model, { press: null })
+      return tapOf(press, { x, y }) && !next.tapped &&
+          showingOf(next.toasts) > 0
+        ? settle($, UiStruct.evolve(next, { tapped: true }))
+        : next
+    },
     TappedOutside: ($) =>
       settle($, UiStruct.evolve($.model, { tapped: false })),
     FocusedViewport: ($) =>
@@ -1310,6 +1358,7 @@ export const ToastProvider = Html.component({
       )
     )
     const topLayer = p.props.topLayer !== false
+    const expandOnTap = p.props.expandOnTap === true
     const swipeDirections = p.props.swipeDirections ?? []
     const swipeThresholds = p.props.swipeThresholds ?? {}
     const horizontal = swipeDirections.some(isHorizontal)
@@ -1330,7 +1379,15 @@ export const ToastProvider = Html.component({
             "aria-atomic": "false",
             "aria-relevant": "additions text",
             "data-expanded": flag(expanded)
-          }),
+          })
+            .on("pointerdown", ({ pointerId, pointerType, x, y }) =>
+              expandOnTap && isTapPointer(pointerType)
+                ? ToastProviderMessage.PressedViewport({ pointerId, x, y })
+                : undefined)
+            .on("pointerup", ({ pointerId, x, y }) =>
+              expandOnTap
+                ? ToastProviderMessage.LiftedInViewport({ pointerId, x, y })
+                : undefined),
           ToastProviderMessage.EnteredViewport(),
           ToastProviderMessage.LeftViewport()
         ),
@@ -1343,10 +1400,12 @@ export const ToastProvider = Html.component({
             empty,
             hovering: model.hovering,
             tapped: model.tapped,
-            expandOnTap: p.props.expandOnTap === true,
+            expandOnTap,
             topLayer
           }).pipe(
-            Mount.map((fact) => ToastProviderMessage[fact]())
+            Mount.map((fact) =>
+              ToastProviderMessage[fact]()
+            )
           )
         )
         .forward((node) => {
