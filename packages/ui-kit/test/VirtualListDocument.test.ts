@@ -648,6 +648,54 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(atEnd(), 0)
     }))
 
+  it.effect("glides to a requested end with behavior smooth once placed, and jumps when placed, after a dataset change and with reduced motion", () =>
+    Effect.gen(function*() {
+      const end = (count: number) => count * itemSize - 100
+      const toEnd = (id: string) => ({
+        target: VirtualListScrollTarget.End(),
+        behavior: "smooth" as const,
+        id
+      })
+      const reduced = { matches: false }
+      const { matchMedia } = window
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          window.matchMedia = () => reduced as MediaQueryList
+        }),
+        () => Effect.sync(() => (window.matchMedia = matchMedia))
+      )
+      const { settle } = yield* frames
+      const { next, scrollTo, scrollTop } = yield* Steps([
+        { scrollTo: toEnd("open") },
+        { scrollTo: toEnd("send") },
+        { scrollTo: toEnd("other"), count: 1004, dataset: "other" },
+        { scrollTo: toEnd("again"), count: 1004, dataset: "other" }
+      ])
+      // Placing the list jumps.
+      assert.strictEqual(scrollTop(), end(1000))
+
+      // A later request glides there: each frame covers part of the way.
+      scrollTo(4000)
+      yield* tick
+      yield* next
+      const started = scrollTop()
+      assert.isAbove(started, 4000)
+      assert.isBelow(started, end(1000))
+      yield* settle
+      assert.strictEqual(scrollTop(), end(1000))
+
+      // A new dataset is placed with a jump.
+      yield* next
+      assert.strictEqual(scrollTop(), end(1004))
+
+      // Reduced motion jumps.
+      reduced.matches = true
+      scrollTo(4000)
+      yield* tick
+      yield* next
+      assert.strictEqual(scrollTop(), end(1004))
+    }))
+
   it.effect("jumps to the end with a smooth followEnd when placed, after a dataset change, and with reduced motion", () =>
     Effect.gen(function*() {
       const followEnd = { behavior: "smooth" } as const

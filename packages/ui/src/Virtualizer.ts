@@ -90,6 +90,12 @@ export const ScrollTo = Schema.Struct({
   target: ScrollTarget,
   /** Where an item ends up. `"start"` when omitted, and unused for an offset or the end. */
   align: Schema.optional(Align),
+  /**
+   * How a request for the end moves the list: `"smooth"` glides there once
+   * the list has been placed, as a smooth `followEnd` does, on the web.
+   * `"instant"` when omitted, and unused for an item or an offset.
+   */
+  behavior: Schema.optional(Schema.Literals(["instant", "smooth"])),
   /** Tells apart two requests for the same target. */
   id: Schema.optional(Schema.Union([Schema.String, Schema.Number]))
 })

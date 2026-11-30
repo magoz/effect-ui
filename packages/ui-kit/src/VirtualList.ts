@@ -92,7 +92,9 @@
  * items around it are measured, until anything else scrolls the list. A
  * request waits for its target, such as the items of a list that is still
  * empty or the item with its key, even when the prop is dropped meanwhile,
- * until it's applied, a newer request replaces it, or the user scrolls.
+ * until it's applied, a newer request replaces it, or the user scrolls. A
+ * request for the end with `behavior: "smooth"`, such as a chat's send or
+ * its "Scroll to bottom", glides there once the list is placed.
  * `followEnd` keeps the end in
  * view while the user is there. With `behavior: "smooth"` it glides after
  * the end, such as a streamed reply, and a wheel, a touch, a new `scrollTo`
@@ -392,8 +394,10 @@ const TrackVirtualListArgs = {
   scrollContainer: Schema.NullOr(VirtualListScrollContainer),
   track: Schema.Boolean,
   absolute: Schema.Boolean,
-  // The first rendered index with a smooth `followEnd`, otherwise `null`.
-  head: Schema.NullOr(Schema.Number)
+  // The first rendered index when the list may glide, otherwise `null`.
+  head: Schema.NullOr(Schema.Number),
+  // Whether `followEnd` glides.
+  smooth: Schema.Boolean
 }
 
 type TrackVirtualListArgs = Schema.Struct<typeof TrackVirtualListArgs>["Type"]
@@ -444,6 +448,8 @@ const TrackVirtualList = Mount.makeStream(
         let glided = 0
         // A new dataset is placed with a jump, not glided to.
         let epoch = initial.epoch
+        // Whether a sync placed the list: a request before it jumps.
+        let placed = false
         let reduced: MediaQueryList | undefined
         const observed = new Set<Element>()
         const watched = new Set<Element>()
@@ -819,11 +825,14 @@ const TrackVirtualList = Mount.makeStream(
 
         // A glide starts no further back than the first rendered row, so it
         // never shows the space of unrendered ones.
-        const follow = () => {
-          if (args.head !== null) {
+        const follow = (smooth = args.smooth) => {
+          if (smooth && args.head !== null) {
             reduced ??= window.matchMedia?.("(prefers-reduced-motion: reduce)")
           }
-          if (args.head === null || args.epoch !== epoch || reduced?.matches) {
+          if (
+            !smooth || args.head === null || args.epoch !== epoch ||
+            reduced?.matches
+          ) {
             halt()
             return scrollBy(toEnd())
           }
@@ -911,7 +920,7 @@ const TrackVirtualList = Mount.makeStream(
             halt()
             applied = request.scrollTo
             pinned = request
-            go(request)
+            go(request, placed ? reach(request) : undefined)
             capture()
             report(request.scrollTo)
           } else {
@@ -919,7 +928,7 @@ const TrackVirtualList = Mount.makeStream(
             // a held request, so neither following nor re-applying the
             // request writes over it.
             if (moved()) onScroll()
-            if (pinned !== null) go(pinned, follow)
+            if (pinned !== null) go(pinned, reach(pinned))
             else if (args.threshold !== null && atEnd) follow()
             else {
               halt()
@@ -929,10 +938,17 @@ const TrackVirtualList = Mount.makeStream(
             report(null)
           }
           epoch = args.epoch
+          placed = true
           measure()
         }
 
-        // Re-applied requests pass `follow` as `end`, so a pinned end glides.
+        // How a request reaches the end: it glides with a smooth `followEnd`
+        // or a smooth request, and jumps otherwise.
+        const reach = (request: Virtualizer.ScrollRequest) => () =>
+          follow(args.smooth || request.scrollTo.behavior === "smooth")
+
+        // Requests pass `reach` as `end` once the list is placed, so a
+        // smooth one, or a pinned end with a smooth `followEnd`, glides.
         const go = (
           { index, offset, scrollTo }: Virtualizer.ScrollRequest,
           end = () => scrollBy(toEnd())
@@ -1134,6 +1150,8 @@ export const VirtualList = Html.component({
       : 0
     const inset = reserve + fill
     const absolute = props.layout === "absolute"
+    const smooth = typeof props.followEnd === "object" &&
+      props.followEnd.behavior === "smooth"
     const first = props.firstPosition ?? 1
     const setSize = String(props.setSize ?? count)
 
@@ -1247,10 +1265,10 @@ export const VirtualList = Html.component({
             scrollContainer: props.scrollContainer ?? null,
             track: props.trackScroll === true,
             absolute,
-            head: typeof props.followEnd === "object" &&
-                props.followEnd.behavior === "smooth"
-              ? plan.window[0]
-              : null
+            head: smooth || props.scrollTo?.behavior === "smooth"
+              ? plan.window[0] ?? null
+              : null,
+            smooth
           }))
           .forward((node) => {
             if (table) {
