@@ -1232,7 +1232,13 @@ export const VirtualList = Html.component({
         b.attrs({
           [viewportAttr]: id,
           tabindex: model.overflowing ? "0" : "-1"
-        })),
+        })
+          // The list keeps its anchor itself. The browser's own anchoring on
+          // an element around the list would hold a growing end in place
+          // before the glide could start.
+          .forward((node) =>
+            smooth ? ownStyle("overflow-anchor:none")(node) : node
+          )),
       table: p.part(
         ["table", "div"],
         (b) =>
