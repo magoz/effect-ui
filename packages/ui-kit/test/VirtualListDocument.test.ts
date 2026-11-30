@@ -643,6 +643,36 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), end(1004))
     }))
 
+  it.effect("glides a new request from a scroll made before it, whose event fires after it", () =>
+    Effect.gen(function*() {
+      const followEnd = { behavior: "smooth" } as const
+      const toEnd = (id: string) => ({
+        target: VirtualListScrollTarget.End(),
+        id
+      })
+      const end = (count: number) => count * itemSize - 100
+      const viewport = () => document.querySelector<HTMLElement>(".viewport")!
+      const { settle } = yield* frames
+      const { next, scrollTop } = yield* Steps([
+        { followEnd, scrollTo: toEnd("open") },
+        { followEnd, scrollTo: toEnd("send") },
+        { followEnd, scrollTo: toEnd("send"), count: 1004 }
+      ])
+      assert.strictEqual(scrollTop(), end(1000))
+      // A scroll lands just before the send, and its event fires after the
+      // send's request is applied: the request glides from it and still
+      // holds, so the end it asked for is followed as the list grows.
+      viewport().scrollTop = end(1000) - 40
+      yield* next
+      assert.isBelow(scrollTop(), end(1000))
+      viewport().dispatchEvent(new Event("scroll"))
+      yield* settle
+      assert.strictEqual(scrollTop(), end(1000))
+      yield* next
+      yield* settle
+      assert.strictEqual(scrollTop(), end(1004))
+    }))
+
   it.effect("jumps to a requested end with behavior instant, though followEnd glides", () =>
     Effect.gen(function*() {
       const followEnd = { behavior: "smooth" } as const
