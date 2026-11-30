@@ -263,6 +263,7 @@ import {
   byAttribute,
   focusable,
   focusedOf,
+  focusVisible,
   isElement,
   isHTMLElement,
   listenTrees,
@@ -612,10 +613,21 @@ const TrackDialog = Mount.makeStream(
       const popup = (): HTMLElement =>
         (rootOf(node).getElementById(current.popupId) as HTMLElement | null) ??
           node
-      const takes = (element: HTMLElement, visible = false): boolean => {
-        handOff(element, visible)
+      const takes = (
+        element: HTMLElement,
+        visible = false,
+        hidden = false
+      ): boolean => {
+        handOff(element, visible, hidden)
         return focusedNow() === element
       }
+      // Whether focus sits on an element of the page that shows no focus ring.
+      // A browser rings a script's focus after a press that didn't move focus,
+      // such as a menu's, so the dialog hands focus in without one instead, as
+      // Selectors 4 asks for a script moving focus from such an element.
+      const ringless = (focused: Element | null): boolean =>
+        focused !== null && focused !== document.body &&
+        !focusVisible(focused)
       const order = nextLayerOrder()
       // A dialog takes every claim, also the ones it ignores, such as a press
       // outside with `disablePointerDismissal`, so they don't reach a layer below.
@@ -646,6 +658,7 @@ const TrackDialog = Mount.makeStream(
       }
       let trigger = findTrigger()
       const active = focusedNow()
+      const activeRingless = ringless(active)
       let focusInside = node.contains(active)
       let lastFocused: HTMLElement | null = focusInside
         ? active as HTMLElement
@@ -675,7 +688,7 @@ const TrackDialog = Mount.makeStream(
         return false
       }
 
-      const focusFirst = (from: Element | null) => {
+      const focusFirst = (from: Element | null, fromRingless: boolean) => {
         const root = popup()
         if (root.contains(from)) return
         if (!current.initialFocus) {
@@ -691,11 +704,14 @@ const TrackDialog = Mount.makeStream(
           node.querySelectorAll<HTMLElement>("[autofocus]")
         ).find((element) => !inNested(node, element))
         const visible = current.openMethod === "keyboard"
+        const hidden = !visible && fromRingless
         if (
           marked === undefined && current.openMethod !== "touch" &&
-          tabbables(node, root).some((element) => takes(element, visible))
+          tabbables(node, root).some((element) =>
+            takes(element, visible, hidden)
+          )
         ) return
-        handOff(marked ?? root, visible)
+        handOff(marked ?? root, visible, hidden)
       }
 
       let release: (() => void) | undefined
@@ -905,10 +921,16 @@ const TrackDialog = Mount.makeStream(
       }
       const observer = new MutationObserver(recover)
 
-      const opening = (from: Element | null, since = moves) =>
+      const opening = (
+        from: Element | null,
+        since = moves,
+        fromRingless = ringless(from)
+      ) =>
         frame(() => {
           const moved = moves > since && showsIn(popup(), focusedNow())
-          if (current.open && topmost("focus") && !moved) focusFirst(from)
+          if (current.open && topmost("focus") && !moved) {
+            focusFirst(from, fromRingless)
+          }
           const focused = focusedNow()
           focusInside = node.contains(focused)
           if (focusInside) lastFocused = focused as HTMLElement
@@ -1020,7 +1042,7 @@ const TrackDialog = Mount.makeStream(
         showed = true
         raiseAboveShown(node, signal)
         // Include focus moves made during mounting, before this call.
-        opening(active, 0)
+        opening(active, 0, activeRingless)
       }
 
       return Effect.acquireRelease(

@@ -256,14 +256,16 @@ export const focusFinal = (
   popupId: string,
   fallback: HTMLElement | null,
   lost: boolean,
-  keyboard: boolean
+  keyboard: boolean,
+  // No focus ring, for a popup a press opened, whatever the browser decides.
+  hidden = false
 ): void => {
   const marked = byAttribute(root, "data-final-focus", popupId)
   const back = marked ?? fallback
   if (back !== null && (marked !== null || lost)) {
     back.focus({
       preventScroll: true,
-      focusVisible: keyboard ? true : undefined
+      focusVisible: keyboard ? true : hidden ? false : undefined
     } as FocusOptions)
   }
 }

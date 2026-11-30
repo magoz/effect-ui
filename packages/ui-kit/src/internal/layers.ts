@@ -60,11 +60,13 @@ let handing = 0
 // Focus the kit moves itself, which doesn't count as focus leaving a layer.
 export const handOff = (
   element: HTMLElement | null | undefined,
-  visible = false
+  visible = false,
+  // No ring, as the element focus moves from showed none.
+  hidden = false
 ): void => {
   if (element == null) return
-  // Never `false`, which hides a focus ring the browser would draw.
-  const focusVisible = visible || undefined
+  // `false` only when asked, as it hides a focus ring the browser would draw.
+  const focusVisible = visible || (hidden ? false : undefined)
   handing++
   try {
     element.focus({ preventScroll: true, focusVisible } as FocusOptions)
