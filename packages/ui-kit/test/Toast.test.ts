@@ -72,7 +72,8 @@ const Page = Html.component({
     swipeDirections: Schema.optional(
       Schema.Array(Schema.Literals(["up", "down", "left", "right"]))
     ),
-    swipeThresholds: Schema.optional(ToastSwipeThresholds)
+    swipeThresholds: Schema.optional(ToastSwipeThresholds),
+    expandOnTap: Schema.optional(Schema.Boolean)
   }),
   model: Schema.String,
   message: PageMessage
@@ -87,7 +88,8 @@ const Page = Html.component({
         timeout: h.props.timeout,
         limit: 2,
         swipeDirections: h.props.swipeDirections,
-        swipeThresholds: h.props.swipeThresholds
+        swipeThresholds: h.props.swipeThresholds,
+        expandOnTap: h.props.expandOnTap
       },
       onEmit: { Dismissed: ({ id }) => PageMessage.Dismissed({ id }) },
       view: (toastProvider) =>
@@ -121,6 +123,7 @@ const mountPage = Effect.fnUntraced(function*(
     readonly shadow?: boolean
     readonly swipeDirections?: ReadonlyArray<"up" | "down" | "left" | "right">
     readonly swipeThresholds?: ToastSwipeThresholds
+    readonly expandOnTap?: boolean
   }
 ) {
   yield* popovers
@@ -136,7 +139,8 @@ const mountPage = Effect.fnUntraced(function*(
   yield* BrowserHost.mountEffect(Page, {
     timeout,
     swipeDirections: options?.swipeDirections,
-    swipeThresholds: options?.swipeThresholds
+    swipeThresholds: options?.swipeThresholds,
+    expandOnTap: options?.expandOnTap
   }, container)
   yield* tick
   return {
@@ -186,6 +190,20 @@ const drag = (target: Element, to: number, steps: number) => {
 
 const release = (target: Element, x: number) =>
   pointer(target, "pointerup", x, 0)
+
+// A finger's tap: its press, its lift and the click the browser sends after.
+const tap = (target: Element) => {
+  pointer(target, "pointerdown", 0)
+  pointer(target, "pointerup", 0, 0)
+  target.dispatchEvent(
+    new PointerEvent("click", {
+      pointerType: "touch",
+      bubbles: true,
+      cancelable: true,
+      composed: true
+    })
+  )
+}
 
 describe("ToastProvider", { concurrent: false }, () => {
   it.effect("a loading toast stays until completed, and hovering restarts the full dismissal timeout", () =>
@@ -651,6 +669,54 @@ describe("ToastProvider", { concurrent: false }, () => {
           { resistance: { _tag: "Power", exponent: Number.POSITIVE_INFINITY } }
         ]
       ) assert.isFalse(valid(invalid), JSON.stringify(invalid))
+    }))
+})
+
+describe("ToastProvider expandOnTap", { concurrent: false }, () => {
+  it.effect("a tap on the stack expands it until a tap outside or one toast left", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(0, { expandOnTap: true })
+      const expanded = () => region.hasAttribute("data-expanded")
+      byId("post")!.click()
+      byId("post")!.click()
+      yield* tick
+
+      // A mouse's click, with no touch before it, doesn't.
+      byId("t2")!.click()
+      yield* tick
+      assert.isFalse(expanded())
+
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(expanded())
+      assert.strictEqual(byId("t1")!.getAttribute("data-expanded"), "")
+
+      // A tap inside again keeps it; a tap outside collapses it.
+      tap(byId("t1")!)
+      yield* tick
+      assert.isTrue(expanded())
+      tap(document.body)
+      yield* tick
+      assert.isFalse(expanded())
+
+      // Down to one toast, the stack collapses.
+      tap(byId("t2")!)
+      yield* tick
+      assert.isTrue(expanded())
+      byId("drop")!.click()
+      yield* tick
+      assert.isFalse(expanded())
+    }))
+
+  it.effect("without expandOnTap, a tap doesn't expand the stack", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(0)
+      byId("post")!.click()
+      byId("post")!.click()
+      yield* tick
+      tap(byId("t2")!)
+      yield* tick
+      assert.isFalse(region.hasAttribute("data-expanded"))
     }))
 })
 
