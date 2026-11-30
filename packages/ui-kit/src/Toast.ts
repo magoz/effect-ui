@@ -62,7 +62,8 @@
  * The stack is expanded while the pointer is on the viewport or keyboard
  * focus is in it. A finger doesn't hover, so a tap doesn't expand it, unless
  * the provider has `expandOnTap`: then a tap on the viewport expands the
- * stack until a tap outside it, or until one toast or none shows. `data-behind` marks the content of every toast but the
+ * stack while two toasts or more show, until a tap outside it or until one
+ * toast or none shows, as after a tap on an action that closes its toast. `data-behind` marks the content of every toast but the
  * front one. `data-limited` marks a toast past the provider's `limit`,
  * which is also `inert`.
  *
@@ -897,15 +898,26 @@ const TrackViewport = Mount.makeStream(
           pressedBy = event.pointerType
         }
         // A tap's click, inside the viewport or out. A drag sends none. Each
-        // click answers the press before it, at most once.
+        // click answers the press before it, at most once. The Model decides
+        // whether a tap inside expands, as the tap may also close a toast.
         const onClick = (event: MouseEvent) => {
           const touched = pressedBy === "touch"
           pressedBy = ""
-          if (!expandOnTap || !touched) return
-          const on = event.composedPath().includes(node)
-          if (on === tapped || (on && empty)) return
-          tapped = on
-          Queue.offerUnsafe(queue, on ? "TappedViewport" : "TappedOutside")
+          if (!touched) return
+          if (event.composedPath().includes(node)) {
+            if (!empty) Queue.offerUnsafe(queue, "TappedViewport")
+          } else if (tapped) Queue.offerUnsafe(queue, "TappedOutside")
+        }
+        // The document hears presses and clicks only with `expandOnTap`.
+        let untap = () => {}
+        const listenForTaps = () => {
+          untap()
+          if (!expandOnTap) return (untap = () => {})
+          const controller = new AbortController()
+          const options = { capture: true, signal: controller.signal }
+          document.addEventListener("pointerdown", onPointerDown, options)
+          document.addEventListener("click", onClick, options)
+          untap = () => controller.abort()
         }
         const handOff = (records: ReadonlyArray<MutationRecord>) => {
           const focus = active()
@@ -932,18 +944,12 @@ const TrackViewport = Mount.makeStream(
               capture: true,
               signal
             })
-            document.addEventListener("pointerdown", onPointerDown, {
-              capture: true,
-              signal
-            })
-            document.addEventListener("click", onClick, {
-              capture: true,
-              signal
-            })
+            listenForTaps()
             node.addEventListener("focusin", onFocusIn, { signal })
             node.addEventListener("focusout", onFocusOut, { signal })
             return () => {
               unkeep()
+              untap()
               observer.disconnect()
               controller.abort()
             }
@@ -955,7 +961,10 @@ const TrackViewport = Mount.makeStream(
             empty = next.empty
             hovering = next.hovering
             tapped = next.tapped
-            expandOnTap = next.expandOnTap
+            if (next.expandOnTap !== expandOnTap) {
+              expandOnTap = next.expandOnTap
+              listenForTaps()
+            }
             if (next.topLayer !== topLayer) {
               topLayer = next.topLayer
               unkeep()
@@ -1070,6 +1079,10 @@ const settle = ($: ProviderUpdate, next: ToastProviderModel) => {
   return step
 }
 
+// How many toasts show, not counting closing ones.
+const showingOf = (toasts: ReadonlyArray<Entry>) =>
+  toasts.filter((toast) => toast.transition !== "ending").length
+
 // A toast that shows starts closing, and its swipe, if any, ends. Once none
 // shows, the pointer is taken to have left, since a viewport that empties
 // sends no pointerleave. A tap's expansion ends once one toast or none shows.
@@ -1080,8 +1093,7 @@ const close = ($: ProviderUpdate, id: string, user: boolean) => {
     $.model,
     UiStruct.evolve(entry, { transition: "ending", height: 0 })
   )
-  const showing = toasts.filter((toast) => toast.transition !== "ending")
-    .length
+  const showing = showingOf(toasts)
   const step = settle(
     $,
     UiStruct.evolve($.model, {
@@ -1208,8 +1220,12 @@ export const ToastProvider = Html.component({
       settle($, UiStruct.evolve($.model, { hovering: true })),
     LeftViewport: ($) =>
       settle($, UiStruct.evolve($.model, { hovering: false })),
+    // A tap on an action may close its toast first: with one toast or none
+    // left, the stack stays collapsed, as `close` leaves it.
     TappedViewport: ($) =>
-      settle($, UiStruct.evolve($.model, { tapped: true })),
+      $.model.tapped || showingOf($.model.toasts) <= 1
+        ? $.model
+        : settle($, UiStruct.evolve($.model, { tapped: true })),
     TappedOutside: ($) =>
       settle($, UiStruct.evolve($.model, { tapped: false })),
     FocusedViewport: ($) =>
