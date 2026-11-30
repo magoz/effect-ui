@@ -1,4 +1,4 @@
-import { focusVisible as ringed, perDocument } from "./dom.ts"
+import { focusVisible as ringed, perDocument, takesTyping } from "./dom.ts"
 import { onPressClick, trackComposing } from "./interaction.ts"
 import { isAndroid } from "./platform.ts"
 import { frameOf } from "./transition.ts"
@@ -65,12 +65,14 @@ export const handOff = (
   hidden = false
 ): void => {
   if (element == null) return
-  // `false` only when asked, as it hides a focus ring the browser would draw.
-  const focusVisible = visible || (hidden ? false : undefined)
+  // `false` only when asked, as it hides a focus ring the browser would draw,
+  // and never for a field that takes typing, which the browser always rings.
+  const focusVisible = visible ||
+    (hidden && !takesTyping(element) ? false : undefined)
   handing++
   try {
     // A focused element keeps its ring through a new `focus()`: drop it first.
-    if (hidden && ringed(element)) element.blur()
+    if (focusVisible === false && ringed(element)) element.blur()
     element.focus({ preventScroll: true, focusVisible } as FocusOptions)
   } finally {
     handing--

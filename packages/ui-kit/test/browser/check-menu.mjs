@@ -81,6 +81,23 @@ await run("menu", async ({ browser, expect, failures, url }) => {
     confirmed
   )
 
+  // A click on a button leaves it without a ring, and the dialog it opens
+  // focuses its text field, which a browser always rings.
+  await page.goto(url + "menu.html")
+  await page.locator("#name").click()
+  await page.waitForFunction(() => document.activeElement.id === "named")
+  await page.evaluate(() =>
+    new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve))
+    )
+  )
+  const named = await ringed()
+  expect(
+    named[1],
+    "a dialog a click opens rings its text field all the same",
+    named
+  )
+
   await page.goto(url + "menu.html?decline")
   for (const trigger of ["menu", "combobox"]) {
     await page.locator("#" + trigger).click()

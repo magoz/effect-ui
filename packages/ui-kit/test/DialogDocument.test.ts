@@ -1434,25 +1434,31 @@ describe("Dialog in a document", { concurrent: false }, () => {
       assert.deepStrictEqual(calls.at(-1), ["trigger", undefined])
     }))
 
-  it.effect("an open the consumer makes moves focus in without a ring when the element focus leaves shows none, and leaves it to the browser when it shows one", () =>
+  it.effect("an open the consumer makes moves focus in without a ring when the element focus leaves shows none, but to a text field, and leaves it to the browser when it shows one", () =>
     Effect.gen(function*() {
       for (const ring of [false, true]) {
-        yield* Effect.scoped(Effect.gen(function*() {
-          // A menu's pick by a press, or a press that kept focus off a button.
-          if (!ring) yield* ringless
-          const { calls } = yield* focusVisibility
-          yield* mountPage({ a: false })
-          byId("page").focus()
-          calls.length = 0
-          byId("reopen").click()
-          yield* tick
-          assert.strictEqual(document.activeElement?.id, "first", String(ring))
-          assert.deepStrictEqual(
-            calls,
-            [["first", ring ? undefined : false]],
-            String(ring)
-          )
-        }))
+        for (const skips of [false, true]) {
+          yield* Effect.scoped(Effect.gen(function*() {
+            // A menu's pick by a press, or a press that kept focus off a button.
+            if (!ring) yield* ringless
+            const { calls } = yield* focusVisibility
+            yield* mountPage({ a: false, skips })
+            byId("page").focus()
+            calls.length = 0
+            byId("reopen").click()
+            yield* tick
+            // With `skips`, a checked radio comes before the text field.
+            const into = skips ? "r2" : "first"
+            const what = `ring ${ring}, ${into}`
+            assert.strictEqual(document.activeElement?.id, into, what)
+            // A browser always rings a field that takes typing.
+            assert.deepStrictEqual(
+              calls,
+              [[into, ring || !skips ? undefined : false]],
+              what
+            )
+          }))
+        }
       }
     }))
 

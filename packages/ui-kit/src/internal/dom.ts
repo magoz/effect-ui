@@ -94,6 +94,26 @@ export const perDocument = <A>(
   }
 }
 
+const untyped = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit"
+])
+
+// A field that takes typing, which a browser always rings when it's focused.
+export const takesTyping = (element: Element): boolean =>
+  element.localName === "textarea" ||
+  (element.localName === "input" &&
+    !untyped.has((element as HTMLInputElement).type)) ||
+  (element as HTMLElement).isContentEditable === true
+
 export const focusVisible = (element: Element): boolean => {
   try {
     return element.matches(":focus-visible")
@@ -265,7 +285,11 @@ export const focusFinal = (
   if (back !== null && (marked !== null || lost)) {
     back.focus({
       preventScroll: true,
-      focusVisible: keyboard ? true : hidden ? false : undefined
+      focusVisible: keyboard
+        ? true
+        : hidden && !takesTyping(back)
+        ? false
+        : undefined
     } as FocusOptions)
   }
 }
