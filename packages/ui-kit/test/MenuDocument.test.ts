@@ -13,6 +13,7 @@ import { TestClock } from "effect/testing"
 import {
   byId,
   container,
+  focusVisibility,
   holdExits,
   inIframe,
   mouse,
@@ -425,6 +426,90 @@ describe("Menu in a document", { concurrent: false }, () => {
         "root RequestedOpen list-navigation",
         "root RequestedClose focus-out"
       ])
+    }))
+
+  it.effect("a press open focuses the popup, the items the pointer highlights and the trigger on close without a focus ring, unlike a key", () =>
+    Effect.gen(function*() {
+      const presses = {
+        mouse: (trigger: Element) => mousedown(trigger),
+        pen: (trigger: Element) => {
+          trigger.dispatchEvent(
+            new PointerEvent("pointerdown", {
+              bubbles: true,
+              isPrimary: true,
+              pointerType: "pen",
+              button: 0
+            })
+          )
+          trigger.dispatchEvent(
+            new MouseEvent("mousedown", {
+              bubbles: true,
+              cancelable: true,
+              button: 0
+            })
+          )
+        },
+        touch: (trigger: Element) =>
+          trigger.dispatchEvent(
+            new PointerEvent("click", {
+              bubbles: true,
+              cancelable: true,
+              detail: 1,
+              pointerType: "touch"
+            })
+          )
+      }
+      for (const [method, press] of Object.entries(presses)) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          const { calls } = yield* focusVisibility
+          yield* mountPage()
+          const trigger = byId("trigger")
+          const popup = popupOf("positioner")
+          press(trigger)
+          yield* tick
+          assert.strictEqual(document.activeElement, popup, method)
+          assert.deepStrictEqual(calls, [[popup.id, false]], method)
+          calls.length = 0
+          mouse(item("paste"), "mouseenter")
+          yield* tick
+          assert.strictEqual(document.activeElement, item("paste"), method)
+          assert.deepStrictEqual(calls, [[item("paste").id, false]], method)
+          calls.length = 0
+          item("paste").dispatchEvent(
+            new PointerEvent("click", {
+              bubbles: true,
+              cancelable: true,
+              detail: 1,
+              pointerType: method
+            })
+          )
+          yield* tick
+          assert.isFalse(shown("positioner"), method)
+          assert.strictEqual(document.activeElement, trigger, method)
+          assert.deepStrictEqual(calls, [["trigger", false]], method)
+        }))
+      }
+      yield* Effect.scoped(Effect.gen(function*() {
+        const { calls } = yield* focusVisibility
+        yield* mountPage()
+        mousedown(byId("trigger"))
+        yield* tick
+        keydown(popupOf("positioner"), "ArrowDown")
+        yield* tick
+        assert.strictEqual(document.activeElement, item("copy"))
+        keydown(item("copy"), "Escape")
+        yield* tick
+        assert.deepStrictEqual(calls.slice(1), [
+          [item("copy").id, undefined],
+          ["trigger", true]
+        ])
+      }))
+      const { calls } = yield* focusVisibility
+      yield* mountPage()
+      keydown(byId("trigger"), "ArrowDown")
+      yield* tick
+      assert.strictEqual(document.activeElement, item("copy"))
+      assert.deepStrictEqual(calls, [[item("copy").id, undefined]])
     }))
 
   it.effect("Escape and Tab ask once to close, and a refused close leaves the popup open and interactive", () =>

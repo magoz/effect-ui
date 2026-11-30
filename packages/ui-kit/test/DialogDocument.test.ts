@@ -478,6 +478,30 @@ const tab = (shiftKey = false) => {
 }
 const layerOf = (dialog: Element) => dialog.firstElementChild!
 
+// The browser shows no focus ring on the focused element.
+const ringless = Effect.acquireRelease(
+  Effect.sync(() => {
+    const proto = window.Element.prototype
+    const matches = proto.matches
+    Object.defineProperty(proto, "matches", {
+      configurable: true,
+      writable: true,
+      value(this: Element, selectors: string) {
+        return selectors !== ":focus-visible" && matches.call(this, selectors)
+      }
+    })
+    return matches
+  }),
+  (matches) =>
+    Effect.sync(() =>
+      Object.defineProperty(window.Element.prototype, "matches", {
+        configurable: true,
+        writable: true,
+        value: matches
+      })
+    )
+)
+
 const elsewhere = Effect.acquireRelease(
   Effect.sync(() => {
     const other = document.implementation.createHTMLDocument()
@@ -1408,6 +1432,28 @@ describe("Dialog in a document", { concurrent: false }, () => {
       byId("shut").click()
       yield* tick
       assert.deepStrictEqual(calls.at(-1), ["trigger", undefined])
+    }))
+
+  it.effect("an open the consumer makes moves focus in without a ring when the element focus leaves shows none, and leaves it to the browser when it shows one", () =>
+    Effect.gen(function*() {
+      for (const ring of [false, true]) {
+        yield* Effect.scoped(Effect.gen(function*() {
+          // A menu's pick by a press, or a press that kept focus off a button.
+          if (!ring) yield* ringless
+          const { calls } = yield* focusVisibility
+          yield* mountPage({ a: false })
+          byId("page").focus()
+          calls.length = 0
+          byId("reopen").click()
+          yield* tick
+          assert.strictEqual(document.activeElement?.id, "first", String(ring))
+          assert.deepStrictEqual(
+            calls,
+            [["first", ring ? undefined : false]],
+            String(ring)
+          )
+        }))
+      }
     }))
 
   it.effect("focus leaving or a press that focuses the page keeps focus where it went as the close starts", () =>
