@@ -837,6 +837,84 @@ describe("ToastProvider expandOnTap", { concurrent: false }, () => {
       assert.isFalse(region.hasAttribute("data-expanded"))
     }))
 
+  it.effect("a long press isn't a tap: it leaves the stack collapsed", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(0, { expandOnTap: true })
+      byId("post")!.click()
+      byId("post")!.click()
+      yield* tick
+      // Held past 500ms, a browser sends a context menu, not a click.
+      pointer(byId("t2")!, "pointerdown", 0)
+      yield* tick
+      yield* TestClock.adjust("600 millis")
+      yield* tick
+      pointer(byId("t2")!, "pointerup", 0, 0)
+      yield* tick
+      assert.isFalse(region.hasAttribute("data-expanded"))
+    }))
+
+  it.effect("a cancelled press isn't a tap", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(0, { expandOnTap: true })
+      byId("post")!.click()
+      byId("post")!.click()
+      yield* tick
+      pointer(byId("t2")!, "pointerdown", 0)
+      pointer(byId("t2")!, "pointercancel", 0, 0)
+      pointer(byId("t2")!, "pointerup", 0, 0)
+      yield* tick
+      assert.isFalse(region.hasAttribute("data-expanded"))
+    }))
+
+  it.effect("a hovering pen expands the stack by hover only; a pen without hover taps", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(0, { expandOnTap: true })
+      byId("post")!.click()
+      byId("post")!.click()
+      yield* tick
+      const t2 = byId("t2")!
+      const pen = (target: EventTarget, type: string, buttons: number) =>
+        target.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 4,
+            pointerType: "pen",
+            isPrimary: true,
+            button: type === "pointerdown" || type === "pointerup" ? 0 : -1,
+            buttons,
+            bubbles: type !== "pointerenter" && type !== "pointerleave",
+            composed: true
+          })
+        )
+      const visit = (hover: boolean) => {
+        // A hovering pen arrives with no button down; one without hover
+        // arrives at its contact.
+        pen(t2, "pointerover", hover ? 0 : 1)
+        pen(region, "pointerenter", hover ? 0 : 1)
+      }
+
+      // Hovering, then a tap, then away: the stack closes as the pen leaves.
+      visit(true)
+      yield* tick
+      assert.isTrue(region.hasAttribute("data-expanded"))
+      pen(t2, "pointerdown", 1)
+      pen(t2, "pointerup", 0)
+      yield* tick
+      pen(t2, "pointerout", 0)
+      pen(region, "pointerleave", 0)
+      yield* tick
+      assert.isFalse(region.hasAttribute("data-expanded"))
+
+      // Without hover the pen enters at its contact and leaves at its lift:
+      // its tap holds the stack open, as a finger's does.
+      visit(false)
+      pen(t2, "pointerdown", 1)
+      pen(t2, "pointerup", 0)
+      pen(t2, "pointerout", 0)
+      pen(region, "pointerleave", 0)
+      yield* tick
+      assert.isTrue(region.hasAttribute("data-expanded"))
+    }))
+
   it.effect("without expandOnTap, a tap doesn't expand the stack", () =>
     Effect.gen(function*() {
       const { byId, region } = yield* mountPage(0)
