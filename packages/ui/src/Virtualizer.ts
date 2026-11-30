@@ -92,8 +92,9 @@ export const ScrollTo = Schema.Struct({
   align: Schema.optional(Align),
   /**
    * How a request for the end moves the list: `"smooth"` glides there once
-   * the list has been placed, as a smooth `followEnd` does, on the web.
-   * `"instant"` when omitted, and unused for an item or an offset.
+   * the list has been placed, as a smooth `followEnd` does, on the web, and
+   * `"instant"` jumps. When omitted it moves as `followEnd` does. Unused for
+   * an item or an offset.
    */
   behavior: Schema.optional(Schema.Literals(["instant", "smooth"])),
   /** Tells apart two requests for the same target. */

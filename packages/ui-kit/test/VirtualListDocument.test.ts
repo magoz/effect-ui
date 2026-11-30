@@ -643,6 +643,33 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), end(1004))
     }))
 
+  it.effect("jumps to a requested end with behavior instant, though followEnd glides", () =>
+    Effect.gen(function*() {
+      const followEnd = { behavior: "smooth" } as const
+      const end = (count: number) => count * itemSize - 100
+      yield* frames
+      const { next, scrollTo, scrollTop } = yield* Steps([
+        {
+          followEnd,
+          scrollTo: { target: VirtualListScrollTarget.End(), id: "open" }
+        },
+        {
+          followEnd,
+          scrollTo: {
+            target: VirtualListScrollTarget.End(),
+            behavior: "instant",
+            id: "now"
+          }
+        }
+      ])
+      assert.strictEqual(scrollTop(), end(1000))
+      scrollTo(4000)
+      yield* tick
+      // An explicit behavior wins over the follow's.
+      yield* next
+      assert.strictEqual(scrollTop(), end(1000))
+    }))
+
   it.effect("jumps to the end with a smooth followEnd when placed, after a dataset change, and with reduced motion", () =>
     Effect.gen(function*() {
       const followEnd = { behavior: "smooth" } as const
