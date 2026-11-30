@@ -76,7 +76,9 @@
  * finger, a pen or the primary mouse button, locked to the axis it first
  * moves 6px along. Released in an allowed direction, it dismisses once it
  * has moved 40px, or 10px while still moving at 0.5px/ms. Any other
- * release, or a cancelled drag, puts it back. Buttons, links, form controls
+ * release, or a cancelled drag, puts it back. Against the allowed
+ * directions it moves the square root of the way. `swipeThresholds` on the
+ * provider changes each of these. Buttons, links, form controls
  * and anything with `data-swipe-ignore`, the root included, never start a
  * drag. A drag pauses the timers, as hovering does.
  *
@@ -231,6 +233,9 @@ import {
   record,
   releaseVelocity,
   SwipeDirection,
+  SwipeResistance,
+  SwipeThresholds,
+  SwipeVelocity,
   velocity
 } from "./internal/swipe.ts"
 import { keepOnTop, layered } from "./internal/topLayer.ts"
@@ -297,6 +302,106 @@ export interface ToastItem extends ToastData {
 }
 
 /**
+ * Where a toast's swipe locks its axis, dismisses and resists, for
+ * `ToastProviderProps.swipeThresholds`:
+ *
+ * - `lock`: the px a drag moves before it locks to the axis it moved
+ *   furthest along, 6 by default.
+ * - `distance`: the px a release in an allowed direction dismisses at, 40
+ *   by default.
+ * - `velocity`: how a release short of `distance` still dismisses, a
+ *   `ToastSwipeVelocity`. `Release({ speed, minDistance })` when it's still
+ *   moving at `speed` px/ms as it's let go, after `minDistance` px; the
+ *   default is 0.5px/ms after 10px. `Average({ speed })` when the whole
+ *   drag, from the press to the release, averaged over `speed` px/ms, at
+ *   any distance.
+ * - `resistance`: how a drag against the allowed directions moves, a
+ *   `ToastSwipeResistance`. `Power({ exponent })` moves `|d| ** exponent` of
+ *   a `d` px drag; the default is the square root (0.5).
+ *   `Falloff({ base, scale })` moves `d / (base + |d| / scale)`.
+ *
+ * Each number is finite; `lock` and `minDistance` are 0 or more, the others
+ * more than 0.
+ *
+ * Sonner's toasts, for example, lock at 1px, dismiss at 45px or at an
+ * average over 0.11px/ms, and resist with a falloff of 1.5 and 20.
+ *
+ * **Example** (Sonner's thresholds)
+ *
+ * ```ts
+ * import {
+ *   type ToastProviderProps,
+ *   ToastSwipeResistance,
+ *   ToastSwipeVelocity
+ * } from "@effect/ui-kit"
+ *
+ * const props: ToastProviderProps = {
+ *   swipeDirections: ["down", "right"],
+ *   swipeThresholds: {
+ *     lock: 1,
+ *     distance: 45,
+ *     velocity: ToastSwipeVelocity.Average({ speed: 0.11 }),
+ *     resistance: ToastSwipeResistance.Falloff({ base: 1.5, scale: 20 })
+ *   }
+ * }
+ * ```
+ *
+ * @stability experimental
+ * @category schemas
+ * @since 0.1.0
+ */
+export const ToastSwipeThresholds = SwipeThresholds
+
+/**
+ * The thresholds of a toast's swipe.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export type ToastSwipeThresholds = typeof ToastSwipeThresholds.Type
+
+/**
+ * How a toast's release short of the dismiss distance still dismisses:
+ * `Release({ speed, minDistance })` or `Average({ speed })`, as
+ * `ToastSwipeThresholds` describes.
+ *
+ * @stability experimental
+ * @category schemas
+ * @since 0.1.0
+ */
+export const ToastSwipeVelocity = SwipeVelocity
+
+/**
+ * A rule of `ToastSwipeVelocity`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export type ToastSwipeVelocity = typeof ToastSwipeVelocity.Type
+
+/**
+ * How a toast's drag against the allowed directions moves:
+ * `Power({ exponent })` or `Falloff({ base, scale })`, as
+ * `ToastSwipeThresholds` describes.
+ *
+ * @stability experimental
+ * @category schemas
+ * @since 0.1.0
+ */
+export const ToastSwipeResistance = SwipeResistance
+
+/**
+ * A curve of `ToastSwipeResistance`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export type ToastSwipeResistance = typeof ToastSwipeResistance.Type
+
+/**
  * The props of a `ToastProvider`.
  *
  * **Details**
@@ -310,6 +415,8 @@ export interface ToastItem extends ToastData {
  *   the module's **Layering** describes. `true` when left out.
  * - `swipeDirections`: the directions a swipe dismisses a toast in, as the
  *   module's **Swiping** describes. Left out or empty, toasts don't swipe.
+ * - `swipeThresholds`: where a swipe locks its axis, dismisses and resists,
+ *   as `ToastSwipeThresholds` describes. Each left out keeps the default.
  *
  * @stability experimental
  * @category schemas
@@ -319,7 +426,8 @@ export const ToastProviderProps = Schema.Struct({
   timeout: Schema.optional(Schema.Number),
   limit: Schema.optional(Schema.Number),
   topLayer: Schema.optional(Schema.Boolean),
-  swipeDirections: Schema.optional(Schema.Array(SwipeDirection))
+  swipeDirections: Schema.optional(Schema.Array(SwipeDirection)),
+  swipeThresholds: Schema.optional(SwipeThresholds)
 })
 
 /**
@@ -486,17 +594,24 @@ const exited = (node: HTMLElement) =>
 const movementX = "--toast-swipe-movement-x"
 const movementY = "--toast-swipe-movement-y"
 
-// A release dismisses at this distance, or past `minSwipeThreshold` when fast.
-const swipeThreshold = 40
-
 // Movement is written straight to the node, not through the Model. A drag
 // on an axis no direction allows gives up. A dismissing swipe leaves its
 // movement and `data-swipe-direction` on the node for the exit.
 const swipe = (
   node: HTMLElement,
   directions: ReadonlyArray<SwipeDirection>,
-  report: Report
+  report: Report,
+  thresholds: SwipeThresholds
 ) => {
+  const {
+    lock = axisLockSlop,
+    distance = 40,
+    velocity: rule = SwipeVelocity.Release({
+      speed: fastSwipeVelocity,
+      minDistance: minSwipeThreshold
+    }),
+    resistance
+  } = thresholds
   let stop: (() => void) | undefined
   const onPointerDown = (down: PointerEvent) => {
     if (
@@ -520,7 +635,7 @@ const swipe = (
       }
       record(samples, point, moved.timeStamp)
       if (horizontal === undefined) {
-        if (Math.max(Math.abs(point.x), Math.abs(point.y)) < axisLockSlop) {
+        if (Math.max(Math.abs(point.x), Math.abs(point.y)) < lock) {
           return
         }
         horizontal = Math.abs(point.x) >= Math.abs(point.y)
@@ -531,7 +646,7 @@ const swipe = (
         report({ _tag: "StartedSwipe" })
       }
       const delta = horizontal ? point.x : point.y
-      along = damp(delta, directions.includes(directionOf(delta)))
+      along = damp(delta, directions.includes(directionOf(delta)), resistance)
       node.style.setProperty(horizontal ? movementX : movementY, along + "px")
     }
     const unfollow = followPointer(node, down.pointerId, move, (ended) => {
@@ -542,12 +657,16 @@ const swipe = (
       if (ended.type === "pointerup") move(ended as PointerEvent)
       stop?.()
       const direction = directionOf(along)
-      const distance = Math.abs(along)
+      const moved = Math.abs(along)
       const last = releaseVelocity(samples, point, ended.timeStamp)
+      // A release stamped with the press's time (synthetic events) still
+      // divides by at least 1ms.
+      const fast = rule._tag === "Average"
+        ? moved / Math.max(ended.timeStamp - down.timeStamp, 1) > rule.speed
+        : moved >= rule.minDistance &&
+          displacement(direction, last.x, last.y) >= rule.speed
       const dismissed = released && directions.includes(direction) &&
-        distance >= minSwipeThreshold &&
-        (distance >= swipeThreshold ||
-          displacement(direction, last.x, last.y) >= fastSwipeVelocity)
+        (moved >= distance || fast)
       if (dismissed) node.setAttribute("data-swipe-direction", direction)
       else node.style.removeProperty(horizontal ? movementX : movementY)
       report({ _tag: "EndedSwipe", dismissed })
@@ -569,7 +688,8 @@ const swipe = (
 // without reporting it, so one still marked `data-swiping` ends here.
 const follow = (
   node: HTMLElement,
-  directions: ReadonlyArray<SwipeDirection>
+  directions: ReadonlyArray<SwipeDirection>,
+  thresholds: SwipeThresholds
 ) =>
   Stream.callback<Tracked>((queue) =>
     Effect.acquireRelease(
@@ -584,7 +704,7 @@ const follow = (
         const unmeasure = measure(node, report)
         const unswipe = directions.length === 0
           ? undefined
-          : swipe(node, directions, report)
+          : swipe(node, directions, report, thresholds)
         return () => {
           unmeasure()
           unswipe?.()
@@ -604,14 +724,17 @@ const TrackToast = Mount.makeStream(
     args: {
       id: Schema.String,
       ending: Schema.Boolean,
-      swipeDirections: Schema.Array(SwipeDirection)
+      swipeDirections: Schema.Array(SwipeDirection),
+      swipeThresholds: SwipeThresholds
     }
   },
   (node: HTMLElement, _args, changes) =>
     Stream.switchMap(
       changes,
-      ({ ending, swipeDirections }) =>
-        ending ? exited(node) : follow(node, swipeDirections)
+      ({ ending, swipeDirections, swipeThresholds }) =>
+        ending
+          ? exited(node)
+          : follow(node, swipeDirections, swipeThresholds)
     )
 )
 
@@ -1119,6 +1242,7 @@ export const ToastProvider = Html.component({
     )
     const topLayer = p.props.topLayer !== false
     const swipeDirections = p.props.swipeDirections ?? []
+    const swipeThresholds = p.props.swipeThresholds ?? {}
     const horizontal = swipeDirections.some(isHorizontal)
     const vertical = !swipeDirections.every(isHorizontal)
     // The browser keeps the pan along an axis no swipe takes.
@@ -1208,12 +1332,13 @@ export const ToastProvider = Html.component({
           ? ToastProviderMessage.PressedEscape({ id: toast.id })
           : undefined))
         .onMount(
-          TrackToast({ id: toast.id, ending, swipeDirections }).pipe(
-            Mount.map((tracked): ToastProviderMessage => ({
-              ...tracked,
-              id: toast.id
-            }))
-          )
+          TrackToast({ id: toast.id, ending, swipeDirections, swipeThresholds })
+            .pipe(
+              Mount.map((tracked): ToastProviderMessage => ({
+                ...tracked,
+                id: toast.id
+              }))
+            )
         )
         .forward((
           node

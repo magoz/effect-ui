@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
 import { Mount, UiSchema } from "@effect/ui"
-import { Dialog, ToastProvider } from "@effect/ui-kit"
+import {
+  Dialog,
+  ToastProvider,
+  ToastSwipeResistance,
+  ToastSwipeThresholds,
+  ToastSwipeVelocity
+} from "@effect/ui-kit"
 import { BrowserHost, Html } from "@effect/ui/html"
 import { TestGlobalEvents } from "@effect/ui/html/testing"
 import { Locator, TestHost } from "@effect/ui/testing"
@@ -65,7 +71,8 @@ const Page = Html.component({
     timeout: Schema.Number,
     swipeDirections: Schema.optional(
       Schema.Array(Schema.Literals(["up", "down", "left", "right"]))
-    )
+    ),
+    swipeThresholds: Schema.optional(ToastSwipeThresholds)
   }),
   model: Schema.String,
   message: PageMessage
@@ -79,7 +86,8 @@ const Page = Html.component({
       props: {
         timeout: h.props.timeout,
         limit: 2,
-        swipeDirections: h.props.swipeDirections
+        swipeDirections: h.props.swipeDirections,
+        swipeThresholds: h.props.swipeThresholds
       },
       onEmit: { Dismissed: ({ id }) => PageMessage.Dismissed({ id }) },
       view: (toastProvider) =>
@@ -112,6 +120,7 @@ const mountPage = Effect.fnUntraced(function*(
   options?: {
     readonly shadow?: boolean
     readonly swipeDirections?: ReadonlyArray<"up" | "down" | "left" | "right">
+    readonly swipeThresholds?: ToastSwipeThresholds
   }
 ) {
   yield* popovers
@@ -126,7 +135,8 @@ const mountPage = Effect.fnUntraced(function*(
     : host
   yield* BrowserHost.mountEffect(Page, {
     timeout,
-    swipeDirections: options?.swipeDirections
+    swipeDirections: options?.swipeDirections,
+    swipeThresholds: options?.swipeThresholds
   }, container)
   yield* tick
   return {
@@ -573,6 +583,74 @@ describe("ToastProvider", { concurrent: false }, () => {
       release(t2, 55)
       yield* tick
       assert.strictEqual(dismissed(), "t2")
+    }))
+
+  it.effect("swipeThresholds set the axis lock, the distance, an average-speed rule and the resistance", () =>
+    Effect.gen(function*() {
+      yield* holdExits
+      // Sonner's: a 1px lock, 45px, any distance averaging over 0.11px/ms
+      // since the press, and movement against a direction over 1.5 + |d|/20.
+      const { byId } = yield* mountPage(0, {
+        swipeDirections: ["right"],
+        swipeThresholds: {
+          lock: 1,
+          distance: 45,
+          velocity: ToastSwipeVelocity.Average({ speed: 0.11 }),
+          resistance: ToastSwipeResistance.Falloff({ base: 1.5, scale: 20 })
+        }
+      })
+      const dismissed = () => document.querySelector("output")!.textContent
+      const movement = (node: HTMLElement) =>
+        node.style.getPropertyValue("--toast-swipe-movement-x")
+      byId("post")!.click()
+      yield* tick
+      const t1 = byId("t1")!
+
+      // 2px locks the axis, where the default waits for 6px.
+      pointer(t1, "pointerdown", 0)
+      pointer(t1, "pointermove", 2)
+      assert.strictEqual(movement(t1), "2px")
+      release(t1, 2)
+      yield* tick
+
+      // Against the direction, 40px moves 40 / (1.5 + 2).
+      drag(t1, -40, 10)
+      assert.strictEqual(movement(t1), -40 / 3.5 + "px")
+      time += 300
+      release(t1, -40)
+      yield* tick
+
+      // 42px slowly (0.06px/ms): short of 45px and too slow, though the
+      // default's 40px would dismiss it.
+      drag(t1, 42, 42)
+      time += 300
+      release(t1, 42)
+      yield* tick
+      assert.strictEqual(dismissed(), "")
+      assert.strictEqual(movement(t1), "")
+
+      // 20px over 144ms (0.14px/ms on average): dismisses, though the
+      // default wants 10px at 0.5px/ms on release.
+      drag(t1, 20, 8)
+      release(t1, 20)
+      yield* tick
+      assert.strictEqual(dismissed(), "t1")
+      assert.strictEqual(t1.getAttribute("data-swipe-direction"), "right")
+
+      // Each number is finite, and above 0 where 0 would divide by it or
+      // never dismiss.
+      const valid = Schema.is(ToastSwipeThresholds)
+      assert.isTrue(valid({ lock: 0, distance: 45 }))
+      for (
+        const invalid of [
+          { distance: 0 },
+          { lock: -1 },
+          { distance: Number.NaN },
+          { velocity: { _tag: "Average", speed: 0 } },
+          { resistance: { _tag: "Falloff", base: 0, scale: 20 } },
+          { resistance: { _tag: "Power", exponent: Number.POSITIVE_INFINITY } }
+        ]
+      ) assert.isFalse(valid(invalid), JSON.stringify(invalid))
     }))
 })
 

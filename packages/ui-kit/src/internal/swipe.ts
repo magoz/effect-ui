@@ -1,4 +1,5 @@
 // Swipe pieces shared by Drawer and Toast.
+import * as UiSchema from "@effect/ui/UiSchema"
 import * as Schema from "effect/Schema"
 
 export const SwipeDirection = Schema.Literals(["up", "down", "left", "right"])
@@ -38,9 +39,54 @@ export const displacement = (
     ? -x
     : x
 
+// A finite number above 0, and one at or above 0.
+const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
+const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+
+// How a release short of the dismiss distance can still dismiss: still
+// moving at `speed` px/ms when let go, after `minDistance` px, or at any
+// distance when the whole drag averaged over `speed` px/ms.
+export const SwipeVelocity = UiSchema.TaggedEnum({
+  Release: { speed: Positive, minDistance: NonNegative },
+  Average: { speed: Positive }
+})
+
+export type SwipeVelocity = typeof SwipeVelocity.Type
+
+// How a drag against the allowed directions resists: `|d| ** exponent`, or
+// `d / (base + |d| / scale)`.
+export const SwipeResistance = UiSchema.TaggedEnum({
+  Power: { exponent: Positive },
+  Falloff: { base: Positive, scale: Positive }
+})
+
+export type SwipeResistance = typeof SwipeResistance.Type
+
+// Where a swipe locks its axis, dismisses and resists. Each left out keeps
+// the default: a 6px lock, 40px, a release at 0.5px/ms after 10px, and the
+// square root.
+export const SwipeThresholds = Schema.Struct({
+  lock: Schema.optional(NonNegative),
+  distance: Schema.optional(Positive),
+  velocity: Schema.optional(SwipeVelocity),
+  resistance: Schema.optional(SwipeResistance)
+})
+
+export type SwipeThresholds = typeof SwipeThresholds.Type
+
+const squareRoot = SwipeResistance.Power({ exponent: 0.5 })
+
 // Movement in a direction that isn't allowed resists.
-export const damp = (delta: number, allowed: boolean): number =>
-  allowed ? delta : Math.sign(delta) * Math.abs(delta) ** 0.5
+export const damp = (
+  delta: number,
+  allowed: boolean,
+  resistance: SwipeResistance = squareRoot
+): number =>
+  allowed
+    ? delta
+    : resistance._tag === "Power"
+    ? Math.sign(delta) * Math.abs(delta) ** resistance.exponent
+    : delta / (resistance.base + Math.abs(delta) / resistance.scale)
 
 export const freeze = (element: HTMLElement): () => void => {
   const { transition } = element.style
