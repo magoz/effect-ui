@@ -59,6 +59,28 @@ const Poster = Html.component({
 
 const PageMessage = UiSchema.TaggedEnum({ Dismissed: { id: Schema.String } })
 
+const UndoMessage = UiSchema.TaggedEnum({ ClickedUndo: {} })
+
+// A toast's action, as an app draws one: a component of its own inside the
+// toast, whose click closes the toast with a `RequestedClose`.
+const Undo = Html.component({
+  name: "Undo",
+  props: Schema.Struct({ id: Schema.String }),
+  model: Schema.Null,
+  message: UndoMessage
+}).make({
+  init: () => null,
+  update: {
+    ClickedUndo: ($) =>
+      $.send(ToastProvider, { _tag: "RequestedClose", id: $.props.id })
+  },
+  view: (h) =>
+    h.button.attr("id", "undo-" + h.props.id).on(
+      "click",
+      UndoMessage.ClickedUndo()
+    ).children("Undo")
+})
+
 const Page = Html.component({
   name: "Page",
   props: Schema.Struct({
@@ -93,6 +115,7 @@ const Page = Html.component({
               toastProvider.root({ element: h.div.attr("id", toast.id), toast })
                 .children(
                   toast.title,
+                  Undo(h, { key: toast.id, props: { id: toast.id } }),
                   toastProvider.close({
                     element: h.button.attr("id", "close-" + toast.id),
                     toast
@@ -628,6 +651,63 @@ describe("ToastProvider expandOnTap", { concurrent: false }, () => {
       byId("drop")!.click()
       yield* tick
       assert.isFalse(expanded())
+    }))
+
+  it.effect("a tap on the action that closes one of two toasts leaves the last collapsed, and it times out", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(1000, { expandOnTap: true })
+      const dismissed = () => document.querySelector("output")!.textContent
+      byId("post")!.click()
+      byId("post")!.click()
+      // The first is loading: done, it times out as the second does.
+      byId("complete")!.click()
+      yield* tick
+
+      tap(byId("undo-t2")!)
+      yield* tick
+      yield* tick
+      assert.isFalse(region.hasAttribute("data-expanded"))
+      yield* TestClock.adjust("1000 millis")
+      yield* tick
+      assert.strictEqual(dismissed(), "t1")
+    }))
+
+  it.effect("a tap on the last toast's action leaves the next toast collapsed", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(0, { expandOnTap: true })
+      byId("post")!.click()
+      yield* tick
+      tap(byId("undo-t1")!)
+      yield* tick
+      yield* tick
+      byId("post")!.click()
+      yield* tick
+      assert.isNotNull(byId("t2"))
+      assert.isFalse(region.hasAttribute("data-expanded"))
+    }))
+
+  it.effect("a mouse's press and click don't expand the stack", () =>
+    Effect.gen(function*() {
+      const { byId, region } = yield* mountPage(0, { expandOnTap: true })
+      byId("post")!.click()
+      byId("post")!.click()
+      yield* tick
+      const t2 = byId("t2")!
+      for (const type of ["pointerdown", "pointerup", "click"]) {
+        t2.dispatchEvent(
+          new PointerEvent(type, {
+            pointerId: 3,
+            pointerType: "mouse",
+            isPrimary: true,
+            button: 0,
+            buttons: type === "pointerdown" ? 1 : 0,
+            bubbles: true,
+            composed: true
+          })
+        )
+      }
+      yield* tick
+      assert.isFalse(region.hasAttribute("data-expanded"))
     }))
 
   it.effect("without expandOnTap, a tap doesn't expand the stack", () =>
