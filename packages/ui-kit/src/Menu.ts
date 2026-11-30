@@ -1391,7 +1391,8 @@ const TrackMenuArgs = {
   touch: Schema.Boolean,
   nested: Schema.Boolean,
   initialFocus: Schema.Boolean,
-  // Opened by a mouse, finger or pen press.
+  // Opened by a pointer: a mouse, finger or pen press, or a hover (whose
+  // items a pointer highlights too). Not by a key.
   pressOpened: Schema.Boolean,
   active: Schema.NullOr(Schema.String),
   scroll: Schema.Boolean,
@@ -1511,6 +1512,8 @@ const watch = (
     // A press that opens the menu keeps focus off its trigger, so the browser
     // never sees the pointer move focus and rings each element the menu
     // focuses after it. They show none, but for an item a key highlighted.
+    // A hover open focuses nothing until the pointer highlights an item,
+    // which shows no ring either.
     const ringless = (byKey: boolean): FocusOptions =>
       current.pressOpened && !byKey
         ? { preventScroll: true, focusVisible: false } as FocusOptions
