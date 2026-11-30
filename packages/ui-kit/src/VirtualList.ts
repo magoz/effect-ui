@@ -942,13 +942,18 @@ const TrackVirtualList = Mount.makeStream(
           measure()
         }
 
-        // How a request reaches the end: it glides with a smooth `followEnd`
-        // or a smooth request, and jumps otherwise.
-        const reach = (request: Virtualizer.ScrollRequest) => () =>
-          follow(args.smooth || request.scrollTo.behavior === "smooth")
+        // How a request reaches the end: its own behavior, or the follow's
+        // when it names none.
+        const reach = (request: Virtualizer.ScrollRequest) => () => {
+          const behavior = request.scrollTo.behavior
+          follow(
+            behavior === "smooth" || (behavior === undefined && args.smooth)
+          )
+        }
 
         // Requests pass `reach` as `end` once the list is placed, so a
-        // smooth one, or a pinned end with a smooth `followEnd`, glides.
+        // smooth one, or one naming no behavior with a smooth `followEnd`,
+        // glides.
         const go = (
           { index, offset, scrollTo }: Virtualizer.ScrollRequest,
           end = () => scrollBy(toEnd())
