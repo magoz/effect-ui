@@ -117,9 +117,11 @@ import * as Queue from "effect/Queue"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import {
+  minSwipeThreshold,
   swipe,
   SwipeDirection,
   type SwipeReport,
+  SwipeVelocity,
   touchActionOf
 } from "./internal/swipe.ts"
 
@@ -250,15 +252,15 @@ export const trackSwipe = (
     const start = () => {
       const { directions, distance, velocity } = current
       style.touchAction = touchActionOf(directions) ?? touchAction
-      unswipe = swipe(
-        node,
-        directions,
-        movementX,
-        movementY,
-        onSwipe,
-        distance,
-        velocity
-      )
+      unswipe = swipe(node, directions, movementX, movementY, onSwipe, {
+        ...(distance === undefined ? {} : { distance }),
+        ...(velocity === undefined ? {} : {
+          velocity: SwipeVelocity.Release({
+            speed: velocity,
+            minDistance: minSwipeThreshold
+          })
+        })
+      })
     }
     return Effect.acquireRelease(
       Effect.sync(start).pipe(

@@ -1,4 +1,5 @@
 // Swipe pieces shared by Drawer, Toast and Swipe.
+import * as UiSchema from "@effect/ui/UiSchema"
 import * as Schema from "effect/Schema"
 import { followPointer } from "./dom.ts"
 
@@ -39,9 +40,54 @@ export const displacement = (
     ? -x
     : x
 
+// A finite number above 0, and one at or above 0.
+const Positive = Schema.Finite.check(Schema.isGreaterThan(0))
+const NonNegative = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
+
+// How a release short of the dismiss distance can still dismiss: still
+// moving at `speed` px/ms when let go, after `minDistance` px, or at any
+// distance when the whole drag averaged over `speed` px/ms.
+export const SwipeVelocity = UiSchema.TaggedEnum({
+  Release: { speed: Positive, minDistance: NonNegative },
+  Average: { speed: Positive }
+})
+
+export type SwipeVelocity = typeof SwipeVelocity.Type
+
+// How a drag against the allowed directions resists: `|d| ** exponent`, or
+// `d / (base + |d| / scale)`.
+export const SwipeResistance = UiSchema.TaggedEnum({
+  Power: { exponent: Positive },
+  Falloff: { base: Positive, scale: Positive }
+})
+
+export type SwipeResistance = typeof SwipeResistance.Type
+
+// Where a swipe locks its axis, dismisses and resists. Each left out keeps
+// the default: a 6px lock, 40px, a release at 0.5px/ms after 10px, and the
+// square root.
+export const SwipeThresholds = Schema.Struct({
+  lock: Schema.optional(NonNegative),
+  distance: Schema.optional(Positive),
+  velocity: Schema.optional(SwipeVelocity),
+  resistance: Schema.optional(SwipeResistance)
+})
+
+export type SwipeThresholds = typeof SwipeThresholds.Type
+
+const squareRoot = SwipeResistance.Power({ exponent: 0.5 })
+
 // Movement in a direction that isn't allowed resists.
-export const damp = (delta: number, allowed: boolean): number =>
-  allowed ? delta : Math.sign(delta) * Math.abs(delta) ** 0.5
+export const damp = (
+  delta: number,
+  allowed: boolean,
+  resistance: SwipeResistance = squareRoot
+): number =>
+  allowed
+    ? delta
+    : resistance._tag === "Power"
+    ? Math.sign(delta) * Math.abs(delta) ** resistance.exponent
+    : delta / (resistance.base + Math.abs(delta) / resistance.scale)
 
 export const freeze = (element: HTMLElement): () => void => {
   const { transition } = element.style
@@ -144,10 +190,18 @@ export const swipe = (
   movementX: string,
   movementY: string,
   report: SwipeReport,
-  distance = 40,
-  fast = fastSwipeVelocity
+  thresholds: SwipeThresholds = {}
 ): () => void => {
   if (directions.length === 0) return () => {}
+  const {
+    lock = axisLockSlop,
+    distance = 40,
+    velocity: rule = SwipeVelocity.Release({
+      speed: fastSwipeVelocity,
+      minDistance: minSwipeThreshold
+    }),
+    resistance
+  } = thresholds
   let stop: (() => void) | undefined
   const onPointerDown = (down: PointerEvent) => {
     if (
@@ -171,7 +225,7 @@ export const swipe = (
       }
       record(samples, point, moved.timeStamp)
       if (horizontal === undefined) {
-        if (Math.max(Math.abs(point.x), Math.abs(point.y)) < axisLockSlop) {
+        if (Math.max(Math.abs(point.x), Math.abs(point.y)) < lock) {
           return
         }
         horizontal = Math.abs(point.x) >= Math.abs(point.y)
@@ -182,7 +236,7 @@ export const swipe = (
         report({ _tag: "StartedSwipe" })
       }
       const delta = horizontal ? point.x : point.y
-      along = damp(delta, directions.includes(directionOf(delta)))
+      along = damp(delta, directions.includes(directionOf(delta)), resistance)
       node.style.setProperty(horizontal ? movementX : movementY, along + "px")
     }
     const unfollow = followPointer(node, down.pointerId, move, (ended) => {
@@ -195,10 +249,14 @@ export const swipe = (
       const direction = directionOf(along)
       const moved = Math.abs(along)
       const last = releaseVelocity(samples, point, ended.timeStamp)
+      // A release stamped with the press's time (synthetic events) still
+      // divides by at least 1ms.
+      const fast = rule._tag === "Average"
+        ? moved / Math.max(ended.timeStamp - down.timeStamp, 1) > rule.speed
+        : moved >= rule.minDistance &&
+          displacement(direction, last.x, last.y) >= rule.speed
       const dismissed = released && directions.includes(direction) &&
-        (moved >= distance ||
-          moved >= minSwipeThreshold &&
-            displacement(direction, last.x, last.y) >= fast)
+        (moved >= distance || fast)
       if (dismissed) node.setAttribute("data-swipe-direction", direction)
       else node.style.removeProperty(horizontal ? movementX : movementY)
       report({ _tag: "EndedSwipe", dismissed, direction })
