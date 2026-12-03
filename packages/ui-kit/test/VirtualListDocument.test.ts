@@ -31,6 +31,9 @@ const layout = (page = false, listTop = 0) =>
       const windowScrollTo = window.scrollTo
       const height = page ? window.innerHeight : 100
       let stored = 0
+      // Height the list gains or loses outside its items, as rows measuring
+      // differently from their estimates do.
+      let extra = 0
       const scroller = () =>
         page
           ? document.documentElement
@@ -40,7 +43,7 @@ const layout = (page = false, listTop = 0) =>
       const listHeight = () =>
         padding(list(), "start") +
         list().querySelectorAll(".item").length * itemSize +
-        padding(list(), "end")
+        padding(list(), "end") + extra
       const top = () => (stored = Math.max(
         0,
         Math.min(stored, listTop + listHeight() - height)
@@ -87,8 +90,12 @@ const layout = (page = false, listTop = 0) =>
         scroller().scrollTop = top
         relayout()
       }
+      const resize = (by: number) => {
+        extra = by
+      }
       return {
         install,
+        resize,
         scrollTo,
         relayout,
         scrollTop: top,
@@ -593,6 +600,52 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       yield* settle
       assert.isBelow(unfollowed, end(1018))
       assert.strictEqual(scrollTop(), unfollowed)
+    }))
+
+  it.effect("keeps a scroll made after a glide to a requested end, which a layout sync sees before its scroll event", () =>
+    Effect.gen(function*() {
+      const followEnd = { behavior: "smooth" } as const
+      const scrollTo = { target: VirtualListScrollTarget.End(), id: "send" }
+      const end = (count: number) => count * itemSize - 100
+      const viewport = () => document.querySelector<HTMLElement>(".viewport")!
+      const { settle } = yield* frames
+      const { next, scrollTop } = yield* Steps([
+        { followEnd, scrollTo },
+        { followEnd, scrollTo, count: 1002 }
+      ])
+      assert.strictEqual(scrollTop(), end(1000))
+      // The requested end still holds: the growth is glided after.
+      yield* next
+      yield* settle
+      assert.strictEqual(scrollTop(), end(1002))
+
+      // The glide is over, the request still held. A script scrolls up, and a
+      // layout sync runs before the scroll's event.
+      viewport().scrollTo({ top: 4000 })
+      document.querySelector(".list")!.append(document.createComment(""))
+      yield* tick
+      yield* settle
+      assert.strictEqual(scrollTop(), 4000)
+    }))
+
+  it.effect("keeps a requested end through a shrink that clamps the scroll and a growth after it", () =>
+    Effect.gen(function*() {
+      const scrollTo = { target: VirtualListScrollTarget.End(), id: "send" }
+      const viewport = () => document.querySelector<HTMLElement>(".viewport")!
+      const list = () => document.querySelector<HTMLElement>(".list")!
+      const atEnd = () =>
+        viewport().scrollHeight - viewport().clientHeight - scrollTop()
+      const { resize, scrollTop } = yield* Steps([{ scrollTo }])
+      assert.strictEqual(atEnd(), 0)
+      // Rows measure shorter, which clamps the scroll, then taller: the list
+      // moved the scroll, not the user, so the requested end still holds.
+      resize(-200)
+      list().append(document.createComment(""))
+      yield* tick
+      resize(60)
+      list().append(document.createComment(""))
+      yield* tick
+      assert.strictEqual(atEnd(), 0)
     }))
 
   it.effect("jumps to the end with a smooth followEnd when placed, after a dataset change, and with reduced motion", () =>

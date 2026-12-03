@@ -498,10 +498,21 @@ const TrackVirtualList = Mount.makeStream(
           viewport ?? document.scrollingElement ?? document.documentElement
         const moved = () => {
           const element = scroller()
-          return !Virtualizer.same(
-            scrollTop(),
-            Math.min(seen, element.scrollHeight - element.clientHeight)
-          )
+          const top = scrollTop()
+          // A list shorter than its viewport can't scroll: its top is 0.
+          if (
+            !Virtualizer.same(
+              top,
+              Math.min(
+                seen,
+                Math.max(0, element.scrollHeight - element.clientHeight)
+              )
+            )
+          ) return true
+          // The list shrank under the scroll and clamped it there, so a growth
+          // after it doesn't read as a move.
+          seen = top
+          return false
         }
         const movedByUser = () => {
           const user = moved()
@@ -904,9 +915,10 @@ const TrackVirtualList = Mount.makeStream(
             capture()
             report(request.scrollTo)
           } else {
-            // A scroll whose event hasn't fired yet ends the glide, so
-            // following doesn't write over it.
-            if (glide !== 0 && moved()) onScroll()
+            // A scroll whose event hasn't fired yet ends the glide and drops
+            // a held request, so neither following nor re-applying the
+            // request writes over it.
+            if (moved()) onScroll()
             if (pinned !== null) go(pinned, follow)
             else if (args.threshold !== null && atEnd) follow()
             else {
