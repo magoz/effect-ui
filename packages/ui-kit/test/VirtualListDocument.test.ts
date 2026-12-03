@@ -595,6 +595,26 @@ describe("VirtualList in a document", { concurrent: false }, () => {
       assert.strictEqual(scrollTop(), unfollowed)
     }))
 
+  it.effect("a smooth followEnd turns off the browser's scroll anchoring on its viewport", () =>
+    Effect.gen(function*() {
+      const viewport = () => document.querySelector<HTMLElement>(".viewport")!
+      const { next } = yield* Steps([
+        { followEnd: { behavior: "smooth" } },
+        { followEnd: true }
+      ])
+      // The browser would keep an element around the list in place, so a
+      // growing end would jump before the glide could start.
+      assert.include(
+        viewport().getAttribute("style") ?? "",
+        "overflow-anchor:none"
+      )
+      yield* next
+      assert.notInclude(
+        viewport().getAttribute("style") ?? "",
+        "overflow-anchor"
+      )
+    }))
+
   it.effect("jumps to the end with a smooth followEnd when placed, after a dataset change, and with reduced motion", () =>
     Effect.gen(function*() {
       const followEnd = { behavior: "smooth" } as const
